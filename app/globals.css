@@ -1,0 +1,46 @@
+@import url('https://fonts.googleapis.com/css2?family=Hind+Guntur:wght@400;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --paper: #FFF6E3;
+  --surface: #FFFDF6;
+  --ink: #2E2118;
+  --muted: #6B5546;
+  --line: #EAD9BE;
+  --maroon: #7B2D26;
+  --teal: #146B66;
+  --turmeric: #E9A13B;
+  --indigo: #2F4B7C;
+  --geru: #B5442C;
+}
+
+body {
+  font-family: 'Hind Guntur', system-ui, sans-serif;
+  background: var(--paper);
+  color: var(--ink);
+  line-height: 1.55;
+}
+
+[lang="te"] { line-height: 1.65; }
+
+@keyframes bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--maroon);
+  outline-offset: 2px;
+}
+
+::selection { background: var(--maroon); color: #FFF6E3; }
