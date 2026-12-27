@@ -1,6 +1,13 @@
-// Shared types, real seeded story content, streak logic and persistence.
-// Demo mode works fully without SARVAM_API_KEY. Audio blobs live in IndexedDB
-// (lib/audio.ts); this file persists everything else in localStorage.
+// Shared types, streak logic and persistence.
+//
+// No mock data: a fresh state is zero/empty (0 XP, no learn days, no words,
+// no freezes) plus exactly ONE sample story and its dummy chat, every item
+// flagged `isSample: true` so the UI can label it "Sample" and sync can
+// exclude it. Everything else in the state is real user data only.
+// Demo mode (no SARVAM_API_KEY) still works; `demo` on a message records
+// that its pipeline ran without the live API, it does not mean sample data.
+// Audio blobs live in IndexedDB (lib/audio.ts); this file persists
+// everything else in localStorage.
 
 export type Role = "ammamma" | "grandchild";
 export type Lang = "telugu" | "english";
@@ -49,6 +56,11 @@ export interface Message {
   quotedText?: string;
   seen?: boolean;
   demo?: boolean;
+  /** True only for the one built-in sample chat. Never set on user data. */
+  isSample?: boolean;
+  /** Last edit time (ms). Sync (lib/sync.ts) does last-write-wins on this;
+   *  stamp it on every mutation, falling back to createdAt when absent. */
+  updatedAt?: number;
   pipelineStep?: PipelineStep;
   error?: string;
 }
@@ -62,6 +74,8 @@ export interface WordEntry {
   reviews: number;
   dueAt: number;
   sourceMsgId?: string;
+  /** Last review/edit time (ms), for sync last-write-wins. */
+  updatedAt?: number;
 }
 
 export interface Chapter {
@@ -72,6 +86,11 @@ export interface Chapter {
   msgIds: string[];
   status: "draft" | "pending" | "approved" | "private";
   createdAt: number;
+  /** True only for the one built-in sample story. Never set on user data. */
+  isSample?: boolean;
+  /** Last edit time (ms), for sync last-write-wins. */
+  updatedAt?: number;
+  /** @deprecated pre-v3 name for isSample; kept so old stored JSON parses. */
   seeded?: boolean;
 }
 
@@ -130,80 +149,81 @@ export function demoLessonFor(sentence: string, learner: Role): LessonData {
 }
 
 const T0 = Date.UTC(2026, 11, 26, 4, 54); // fixed: avoids SSR hydration mismatch
-function seedMsg(
-  p: Partial<Message> & Pick<Message, "id" | "sender" | "transcript" | "translation" | "language" | "thread">,
+
+/** Thread the sample chat lives in. Real messages may join the same thread;
+ *  tell them apart by `isSample`, never by thread name. */
+export const SAMPLE_THREAD = "Childhood home";
+export const SAMPLE_CHAPTER_ID = "sample-ch-home";
+/** Ids seeded by the pre-v3 mock state; migration strips exactly these. */
+const LEGACY_SEED_MSG_IDS = new Set([
+  "s-home-1", "s-home-2", "s-home-3", "s-home-4",
+  "s-food-1", "s-food-2", "s-food-3",
+]);
+const LEGACY_SEED_CHAPTER_IDS = new Set(["ch-home", "ch-food"]);
+
+function sampleMsg(
+  p: Partial<Message> & Pick<Message, "id" | "sender" | "transcript" | "translation" | "language">,
   mins: number,
 ): Message {
   const at = T0 + mins * 60000;
-  const label = ({ 0: "10:24 AM", 2: "10:26 AM", 5: "10:29 AM", 9: "10:33 AM", 180: "1:24 PM", 183: "1:27 PM", 186: "1:30 PM" } as Record<number, string>)[mins] ?? "10:24 AM";
+  const label = ({ 0: "10:24 AM", 2: "10:26 AM", 5: "10:29 AM", 9: "10:33 AM" } as Record<number, string>)[mins] ?? "10:24 AM";
   return {
-    kind: "voice", durationSec: 10, status: "heard", createdAt: at,
-    time: label,
-    seen: true, demo: true, ...p,
+    kind: "voice", durationSec: 10, status: "heard", createdAt: at, updatedAt: at,
+    time: label, thread: SAMPLE_THREAD,
+    seen: true, demo: true, isSample: true, ...p,
   };
 }
 
-// Real seeded stories. Chapter 1: Childhood Home. Chapter 2: Pappu Annam.
-// These are the actual chat history, so Katha chapters play these very notes.
-export const SEED_MESSAGES: Message[] = [
-  seedMsg({
-    id: "s-home-1", sender: "ammamma", language: "telugu", thread: "Childhood home", durationSec: 14, reacted: true,
+// The ONE sample story + dummy chat. Clearly sample (isSample on every item,
+// "Sample" in the chapter title); the UI must label it as such. It is not
+// counted as user data anywhere: no XP, no streak, no sharing approval
+// (status "private"), and lib/sync.ts never syncs it.
+export const SAMPLE_MESSAGES: Message[] = [
+  sampleMsg({
+    id: "sample-home-1", sender: "ammamma", language: "telugu", durationSec: 14,
     transcript: "మా చిన్నప్పుడు ఇల్లు మట్టి గోడలతో ఉండేది. వర్షం వస్తే పైకప్పు నుంచి నీళ్లు కారేవి.",
     translation: "When I was small, our house had mud walls. When it rained, water would drip through the roof.",
     lesson: lessonForWord(WORDS[0], "grandchild"),
   }, 0),
-  seedMsg({
-    id: "s-home-2", sender: "grandchild", language: "english", thread: "Childhood home", durationSec: 5,
+  sampleMsg({
+    id: "sample-home-2", sender: "grandchild", language: "english", durationSec: 5,
     transcript: "Did the rain really come inside the house, Ammamma?",
     translation: "వర్షం నిజంగా ఇంట్లోకి వచ్చేదా, అమ్మమ్మా?",
     quotedText: "మా చిన్నప్పుడు ఇల్లు మట్టి గోడలతో…",
     lesson: { id: "rain", word: "rain", meaning: "వర్షం", options: ["వర్షం", "ఎండ", "గాలి"], correct: "వర్షం", learnLang: "english" },
   }, 2),
-  seedMsg({
-    id: "s-home-3", sender: "ammamma", language: "telugu", thread: "Childhood home", durationSec: 16,
+  sampleMsg({
+    id: "sample-home-3", sender: "ammamma", language: "telugu", durationSec: 16,
     transcript: "అమ్మ గది మూలలో ఒక కుండ పెట్టేది. టప్ టప్ అని నీళ్లు పడే శబ్దం విని మేము నవ్వేవాళ్లం.",
     translation: "Mother would keep a pot in the corner of the room. Hearing the tap-tap of the dripping water, we would all laugh.",
     lesson: lessonForWord(WORDS[2], "grandchild"),
   }, 5),
-  seedMsg({
-    id: "s-home-4", sender: "ammamma", language: "telugu", thread: "Childhood home", durationSec: 15,
+  sampleMsg({
+    id: "sample-home-4", sender: "ammamma", language: "telugu", durationSec: 15,
     transcript: "సాయంత్రం దీపం వెలిగించి, మామిడి చెట్టు కింద కూర్చుని అమ్మ మాకు కథలు చెప్పేది. ఆ కథలే నాకు ఇప్పటికీ గుర్తు.",
     translation: "In the evening, lighting a lamp and sitting under the mango tree, Mother would tell us stories. I still remember those stories.",
     lesson: lessonForWord(WORDS[3], "grandchild"),
   }, 9),
-  seedMsg({
-    id: "s-food-1", sender: "ammamma", language: "telugu", thread: "Today's food", durationSec: 12, status: "sent", seen: false,
-    transcript: "ఈరోజు పప్పు, అన్నం చేశాను. కొంచెం నెయ్యి వేస్తే వాసన ఇల్లంతా వస్తుంది.",
-    translation: "Today I made dal and rice. Add a little ghee and the smell fills the whole house.",
-    lesson: lessonForWord(WORDS[4], "grandchild"),
-  }, 180),
-  seedMsg({
-    id: "s-food-2", sender: "grandchild", language: "english", thread: "Today's food", durationSec: 4, status: "sent", seen: false,
-    transcript: "Save some for me, Ammamma! I will come on Sunday.",
-    translation: "నాకోసం కొంచెం ఉంచు అమ్మమ్మా! ఆదివారం వస్తాను.",
-    lesson: { id: "sunday", word: "Sunday", meaning: "ఆదివారం", options: ["ఆదివారం", "సోమవారం", "శుక్రవారం"], correct: "ఆదివారం", learnLang: "english" },
-  }, 183),
-  seedMsg({
-    id: "s-food-3", sender: "ammamma", language: "telugu", thread: "Today's food", durationSec: 11, status: "sent", seen: false,
-    transcript: "నీ కోసం ఒక గిన్నె పక్కన పెట్టాను. నువ్వు వచ్చినప్పుడు వేడిగా వడ్డిస్తాను, సరేనా?",
-    translation: "I have kept a bowl aside for you. When you come, I will serve it hot, alright?",
-    lesson: lessonForWord(WORDS[5], "grandchild"),
-  }, 186),
 ];
 
-export const SEED_CHAPTERS: Chapter[] = [
+export const SAMPLE_CHAPTERS: Chapter[] = [
   {
-    id: "ch-home", title: "Childhood Home", titleTelugu: "చిన్నప్పటి ఇల్లు", thread: "Childhood home",
-    msgIds: ["s-home-1", "s-home-2", "s-home-3", "s-home-4"], status: "approved", createdAt: T0, seeded: true,
-  },
-  {
-    id: "ch-food", title: "Pappu Annam", titleTelugu: "పప్పు అన్నం", thread: "Today's food",
-    msgIds: ["s-food-1", "s-food-2", "s-food-3"], status: "private", createdAt: T0 + 180 * 60000, seeded: true,
+    id: SAMPLE_CHAPTER_ID, title: "Sample · Childhood Home", titleTelugu: "చిన్నప్పటి ఇల్లు",
+    thread: SAMPLE_THREAD,
+    msgIds: SAMPLE_MESSAGES.map((m) => m.id),
+    status: "private", createdAt: T0, updatedAt: T0, isSample: true,
   },
 ];
+
+/** @deprecated Use SAMPLE_MESSAGES. Alias kept for existing imports; now
+ *  contains only the one labelled sample chat, not mock user data. */
+export const SEED_MESSAGES = SAMPLE_MESSAGES;
+/** @deprecated Use SAMPLE_CHAPTERS. */
+export const SEED_CHAPTERS = SAMPLE_CHAPTERS;
 
 export interface SavedState {
-  v: 2;
+  /** Schema version. v3 removed all seeded mock data (see migrateV2). */
+  v: 3;
   messages: Message[];
   chapters: Chapter[];
   words: WordEntry[];
@@ -220,22 +240,30 @@ export function dayKey(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/**
+ * Fresh state for a new user: zero/empty everything, plus the one labelled
+ * sample story + dummy chat. Name kept for existing callers; it no longer
+ * seeds any mock progress. `demo: true` only means "live API not yet
+ * confirmed" — AppShell overwrites it from apiStatus() on mount.
+ */
 export function seedState(role: Role): SavedState {
-  const learnDays = [5, 4, 3, 2, 1, 0].map((d) => dayKey(new Date(Date.now() - d * 86400000)));
   return {
-    v: 2,
-    messages: SEED_MESSAGES,
-    chapters: SEED_CHAPTERS,
+    v: 3,
+    messages: SAMPLE_MESSAGES,
+    chapters: SAMPLE_CHAPTERS,
     words: [],
-    xp: 120,
-    learnDays,
-    freeze: 2,
+    xp: 0,
+    learnDays: [],
+    freeze: 0,
     freezeUsedDays: [],
     sharing: false,
     role,
     demo: true,
   };
 }
+
+/** Preferred name for seedState(). */
+export const freshState = seedState;
 
 export function computeStreak(learnDays: string[], freezeUsedDays: string[]): number {
   const days = new Set([...learnDays, ...freezeUsedDays]);
@@ -265,14 +293,113 @@ export function applyFreeze(s: SavedState): SavedState {
   return s;
 }
 
-const KEY = "ammamma-katha-v2";
+const KEY = "ammamma-katha-v3";
+const LEGACY_KEYS = ["ammamma-katha-v2", "ammamma-katha-v1"];
 
+/** Shape of the pre-v3 stored state, only as far as migration reads it. */
+interface LegacyState {
+  v?: number;
+  messages?: Message[];
+  chapters?: Chapter[];
+  words?: WordEntry[];
+  xp?: number;
+  learnDays?: string[];
+  freeze?: number;
+  freezeUsedDays?: string[];
+  sharing?: boolean;
+  role?: Role;
+  demo?: boolean;
+}
+
+const isSampleMsg = (m: Message) => m.isSample === true || LEGACY_SEED_MSG_IDS.has(m.id);
+const isSampleChapter = (c: Chapter) =>
+  c.isSample === true || c.seeded === true || LEGACY_SEED_CHAPTER_IDS.has(c.id);
+
+/**
+ * v2 -> v3 migration: clear the old seeded mock, keep real user data.
+ * - The 7 seeded messages / 2 seeded chapters are dropped and replaced by
+ *   the one labelled sample story + chat. Real messages/chapters/words are
+ *   kept; sample ids are stripped out of real chapters' msgIds, and a real
+ *   chapter left with no messages is dropped.
+ * - Mock progress cannot be separated from earned progress by subtraction
+ *   alone, so counters are recomputed from real evidence: XP = 20 per word
+ *   review (exactly how completeLesson awards it), learnDays = the days
+ *   words were first learned. Repeat-review days are not stored anywhere,
+ *   so a migrated streak can undercount — it never invents days.
+ * - Freezes were seeded (2) and only ever spent against mock streak days,
+ *   so freeze/freezeUsedDays reset to 0/[]. Sharing stays on only if a real
+ *   (non-sample) chapter is actually approved.
+ */
+export function migrateLegacyState(old: LegacyState): SavedState {
+  const realMessages = (Array.isArray(old.messages) ? old.messages : []).filter(
+    (m) => m && typeof m.id === "string" && !isSampleMsg(m),
+  );
+  const realChapters = (Array.isArray(old.chapters) ? old.chapters : [])
+    .filter((c) => c && typeof c.id === "string" && !isSampleChapter(c))
+    .map((c) => ({ ...c, msgIds: (c.msgIds ?? []).filter((id) => !LEGACY_SEED_MSG_IDS.has(id)) }))
+    .filter((c) => c.msgIds.length > 0);
+  const words = (Array.isArray(old.words) ? old.words : []).filter(
+    (w) => w && typeof w.id === "string",
+  );
+  const learnDays = [...new Set(
+    words.filter((w) => Number.isFinite(w.learnedAt)).map((w) => dayKey(new Date(w.learnedAt))),
+  )].sort();
+  return {
+    v: 3,
+    messages: [...SAMPLE_MESSAGES, ...realMessages],
+    chapters: [...SAMPLE_CHAPTERS, ...realChapters],
+    words,
+    xp: 20 * words.reduce((n, w) => n + (Number.isFinite(w.reviews) ? Math.max(0, w.reviews) : 0), 0),
+    learnDays,
+    freeze: 0,
+    freezeUsedDays: [],
+    sharing: old.sharing === true && realChapters.some((c) => c.status === "approved"),
+    role: old.role === "ammamma" ? "ammamma" : "grandchild",
+    demo: old.demo !== false,
+  };
+}
+
+/** Coerce a parsed v3 value into a safe SavedState, or null if unusable. */
+function sanitizeV3(raw: unknown): SavedState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const s = raw as Partial<SavedState>;
+  if (s.v !== 3 || !Array.isArray(s.messages) || !Array.isArray(s.chapters)) return null;
+  const num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
+  const strs = (a: unknown) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : []);
+  return {
+    v: 3,
+    messages: s.messages.filter((m) => m && typeof m.id === "string"),
+    chapters: s.chapters.filter((c) => c && typeof c.id === "string"),
+    words: Array.isArray(s.words) ? s.words.filter((w) => w && typeof w.id === "string") : [],
+    xp: num(s.xp),
+    learnDays: strs(s.learnDays),
+    freeze: num(s.freeze),
+    freezeUsedDays: strs(s.freezeUsedDays),
+    sharing: s.sharing === true,
+    role: s.role === "ammamma" ? "ammamma" : "grandchild",
+    demo: s.demo !== false,
+  };
+}
+
+/**
+ * Load saved state. A v3 value loads as-is (sanitized) — the sample is NOT
+ * re-injected, so deleting it stays deleted. A legacy v1/v2 value is
+ * migrated (mock cleared), written back under the v3 key, and the legacy
+ * keys are removed so migration runs exactly once.
+ */
 export function loadState(): SavedState | null {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as SavedState;
-    return parsed.v === 2 ? parsed : null;
+    if (raw) return sanitizeV3(JSON.parse(raw));
+    for (const legacyKey of LEGACY_KEYS) {
+      const legacyRaw = localStorage.getItem(legacyKey);
+      if (!legacyRaw) continue;
+      const migrated = migrateLegacyState(JSON.parse(legacyRaw) as LegacyState);
+      saveState(migrated);
+      LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
+      return migrated;
+    }
+    return null;
   } catch { return null; }
 }
 
@@ -281,5 +408,8 @@ export function saveState(s: SavedState) {
 }
 
 export function clearState() {
-  try { localStorage.removeItem(KEY); localStorage.removeItem("ammamma-katha-v1"); } catch { /* noop */ }
+  try {
+    localStorage.removeItem(KEY);
+    LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
+  } catch { /* noop */ }
 }
