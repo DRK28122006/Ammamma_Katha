@@ -5,11 +5,13 @@ import type { Message } from "../../lib/persistence";
 import { ChatHeader } from "./ChatHeader";
 import { ChatMessages, type BubbleHandlers } from "./ChatMessages";
 import { ChatInput } from "./ChatInput";
+import { BorderBand } from "../design/Identity";
 
-export function ChatScreen({ messages, live, banner, onSendVoice, onSendText, handlers, onSwitchView, onSafety }: {
+export function ChatScreen({ messages, live, banner, dropKey = 0, onSendVoice, onSendText, handlers, onSwitchView, onSafety }: {
   messages: Message[];
   live: boolean | null;
   banner: string;
+  dropKey?: number;
   onSendVoice: (blob: Blob | null, durationSec: number, thread: string, quote?: Message | null) => void;
   onSendText: (text: string, thread: string, quote?: Message | null) => void;
   handlers: BubbleHandlers;
@@ -36,6 +38,7 @@ export function ChatScreen({ messages, live, banner, onSendVoice, onSendText, ha
 
   return (
     <div className="flex flex-col h-full bg-[#F7EDD8]">
+      <BorderBand dropKey={dropKey} compact />
       <ChatHeader onSearch={() => setSearching(!searching)} searching={searching} live={live}
         onSwitchView={onSwitchView} onSafety={onSafety} />
       {banner && (
@@ -54,8 +57,8 @@ export function ChatScreen({ messages, live, banner, onSendVoice, onSendText, ha
       <div className="px-4 pt-3 flex gap-2 overflow-x-auto shrink-0">
         {threads.map((t) => (
           <button key={t} onClick={() => setThread(t)}
-            className={`px-3.5 py-1.5 rounded-full text-[13px] font-semibold border-[1.5px] whitespace-nowrap ${
-              thread === t ? "bg-[#FBE3C2] border-[#E9C98A] text-maroon" : "bg-surface border-line text-muted"}`}>
+            className={`px-4 min-h-[44px] rounded-full text-[13px] font-semibold border-[1.5px] whitespace-nowrap ${
+              thread === t ? "bg-forest border-forest text-paper" : "bg-surface border-line text-muted"}`}>
             {t}
           </button>
         ))}

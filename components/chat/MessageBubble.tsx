@@ -1,19 +1,36 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Play, Pause, Heart, Checks, SpeakerHigh, Leaf, ArrowRight,
-  ArrowBendUpLeft, PushPin, ArrowClockwise,
+  ArrowBendUpLeft, PushPin, ArrowClockwise, HandsPraying, Smiley, Flower,
 } from "@phosphor-icons/react";
 import type { Message, Role } from "../../lib/persistence";
-import { getAudio, playBlob, speakText, subscribePlayback, pausePlayback, resumePlayback, setPlaybackRate, type PlaybackState } from "../../lib/audio";
+import {
+  getAudio, playBlob, speakText, subscribePlayback, pausePlayback, resumePlayback,
+  setPlaybackRate, seekPlayback, base64ToBlob, putAudio, type PlaybackState,
+} from "../../lib/audio";
 import { apiSpeak } from "../../lib/api";
-import { base64ToBlob, putAudio } from "../../lib/audio";
+import { CartoonAvatar, TranslatingBuds } from "../design/Identity";
 
 const BARS = [10, 18, 26, 14, 30, 20, 12, 28, 18, 10, 24, 30, 16, 26, 12, 22];
+const SPEEDS = [1, 1.5, 0.75];
 
-export function Waveform({ color, progress = 0 }: { color: string; progress?: number }) {
-  return (
+export const REACTIONS = [
+  { id: "heart", label: "Heart", icon: Heart, color: "#C65D7B" },
+  { id: "thanks", label: "Thank you", icon: HandsPraying, color: "#B97A14" },
+  { id: "smile", label: "Smile", icon: Smiley, color: "#146B66" },
+  { id: "flower", label: "Jasmine", icon: Flower, color: "#4E7A3E" },
+];
+
+export function Waveform({ color, progress = 0, onSeek, label }: {
+  color: string;
+  progress?: number;
+  onSeek?: (fraction: number) => void;
+  label?: string;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const bars = (
     <span className="inline-flex items-center gap-[3px]" aria-hidden>
       {BARS.map((h, i) => (
         <span key={i} style={{ height: h, background: color, opacity: i / BARS.length <= progress ? 1 : 0.35 }}
@@ -21,13 +38,24 @@ export function Waveform({ color, progress = 0 }: { color: string; progress?: nu
       ))}
     </span>
   );
+  if (!onSeek) return bars;
+  return (
+    <button ref={ref} type="button" aria-label={label ?? "Seek in voice note"}
+      className="inline-flex items-center min-h-[44px] px-1 -my-2"
+      onClick={(e) => {
+        const r = ref.current?.getBoundingClientRect();
+        if (r && r.width) onSeek(Math.min(0.99, Math.max(0, (e.clientX - r.left) / r.width)));
+      }}>
+      {bars}
+    </button>
+  );
 }
 
 export function MessageBubble({ msg, viewer, onLesson, onReact, onReply, onPin, onRetry, onHeard, onAppVoiceReady }: {
   msg: Message;
   viewer: Role;
   onLesson?: (msg: Message) => void;
-  onReact?: (msgId: string) => void;
+  onReact?: (msgId: string, reaction?: string) => void;
   onReply?: (msg: Message) => void;
   onPin?: (msgId: string) => void;
   onRetry?: (msgId: string) => void;
@@ -35,30 +63,44 @@ export function MessageBubble({ msg, viewer, onLesson, onReact, onReply, onPin, 
   onAppVoiceReady?: (msgId: string, audioId: string) => void;
 }) {
   const [pb, setPb] = useState<PlaybackState | null>(null);
-  const [slow, setSlow] = useState(false);
+  const [speedIdx, setSpeedIdx] = useState(0);
+  const [reactOpen, setReactOpen] = useState(false);
+  const speed = SPEEDS[speedIdx];
   const mine = msg.sender === viewer;
   const elder = viewer === "ammamma";
   const realKey = `real-${msg.id}`;
   const appKey = `app-${msg.id}`;
   const realPlaying = pb?.key === realKey && pb.playing;
   const appPlaying = pb?.key === appKey && pb.playing;
+  const reaction = REACTIONS.find((r) => r.id === msg.reaction) ?? (msg.reacted ? REACTIONS[0] : null);
 
   useEffect(() => subscribePlayback(setPb), []);
 
-  async function playReal() {
-    if (pb?.key === realKey) { pb.playing ? pausePlayback() : resumePlayback(); return; }
-    const rate = slow ? 0.7 : 1;
+  function cycleSpeed() {
+    const next = (speedIdx + 1) % SPEEDS.length;
+    setSpeedIdx(next);
+    setPlaybackRate(SPEEDS[next]);
+  }
+
+  async function playReal(seekTo?: number) {
+    if (pb?.key === realKey) {
+      if (seekTo !== undefined) { seekPlayback(seekTo); if (!pb.playing) resumePlayback(); return; }
+      pb.playing ? pausePlayback() : resumePlayback();
+      return;
+    }
     if (msg.audioId) {
       const blob = await getAudio(msg.audioId);
       if (blob) {
         if (!mine) onHeard?.(msg.id);
-        await playBlob(realKey, blob, rate);
+        const done = playBlob(realKey, blob, speed);
+        if (seekTo !== undefined) setTimeout(() => seekPlayback(seekTo), 350);
+        await done;
         return;
       }
     }
-    // Seeded/demo note with no recording: labelled app-voice reading of the
-    // transcript (Bulbul via /api/speak when live, speechSynthesis in demo).
-    await playAppVoiceText(realKey, msg.transcript, msg.language === "telugu" ? "te-IN" : "en-IN", rate);
+    // Seeded note with no recording: labelled app-voice reading (Bulbul live,
+    // speechSynthesis demo). Never presented as her real voice in the label.
+    await playAppVoiceText(realKey, msg.transcript, msg.language === "telugu" ? "te-IN" : "en-IN", speed);
     if (!mine) onHeard?.(msg.id);
   }
 
@@ -75,31 +117,46 @@ export function MessageBubble({ msg, viewer, onLesson, onReact, onReply, onPin, 
     await speakText(key, text, lang, rate);
   }
 
-  async function playApp() {
-    if (pb?.key === appKey) { pb.playing ? pausePlayback() : resumePlayback(); return; }
-    const rate = slow ? 0.7 : 1;
+  async function playApp(seekTo?: number) {
+    if (pb?.key === appKey) {
+      if (seekTo !== undefined) { seekPlayback(seekTo); if (!pb.playing) resumePlayback(); return; }
+      pb.playing ? pausePlayback() : resumePlayback();
+      return;
+    }
     if (msg.appVoiceAudioId) {
       const blob = await getAudio(msg.appVoiceAudioId);
       if (blob) {
         if (!mine) onHeard?.(msg.id);
-        await playBlob(appKey, blob, rate);
+        const done = playBlob(appKey, blob, speed);
+        if (seekTo !== undefined) setTimeout(() => seekPlayback(seekTo), 350);
+        await done;
         return;
       }
     }
-    await playAppVoiceText(appKey, msg.translation, msg.language === "telugu" ? "en-IN" : "te-IN", rate);
+    await playAppVoiceText(appKey, msg.translation, msg.language === "telugu" ? "en-IN" : "te-IN", speed);
     if (!mine) onHeard?.(msg.id);
   }
 
+  // Own messages right with teal tint; hers left white (child view).
   const bubbleCls = mine
-    ? "bg-[#DFF2E4] border-[#BFDCD4] rounded-tr-md ml-auto"
+    ? "bg-[#DDEEE8] border-[#BFDCD4] rounded-tr-md ml-auto"
     : "bg-surface border-line rounded-tl-md";
   const playColor = msg.sender === "ammamma" ? "bg-maroon" : "bg-teal";
   const stepLabel: Record<string, string> = {
-    transcribe: "Listening…", translate: "Translating…", lesson: "Making lesson…", speak: "Preparing app voice…",
+    transcribe: elder ? "వింటున్నాను…" : "Listening…",
+    translate: elder ? "అనువదిస్తున్నాను…" : "Translating…",
+    lesson: elder ? "పాఠం చేస్తున్నాను…" : "Making lesson…",
+    speak: elder ? "యాప్ గొంతు సిద్ధం చేస్తున్నాను…" : "Preparing app voice…",
   };
+  // On her side, Telugu is largest in his message (design handoff).
+  const teluguLargest = elder && msg.sender === "grandchild";
+  const mainText = teluguLargest && msg.translation ? msg.translation : msg.transcript;
+  const mainLang = teluguLargest && msg.translation ? "te" : msg.language === "telugu" ? "te" : "en";
+  const subText = teluguLargest && msg.translation ? msg.transcript : msg.translation;
+  const subLang = teluguLargest && msg.translation ? "en" : msg.language === "telugu" ? "en" : "te";
 
   return (
-    <div className={`max-w-[86%] ${mine ? "ml-auto" : ""}`}>
+    <div className={`max-w-[88%] ${mine ? "ml-auto" : ""}`}>
       <div className={`relative border-[1.5px] rounded-[18px] px-4 py-3 shadow-sm ${bubbleCls}`}>
         {msg.pinned && (
           <div className="inline-flex items-center gap-1 text-[11px] font-bold text-maroon mb-1.5">
@@ -111,50 +168,53 @@ export function MessageBubble({ msg, viewer, onLesson, onReact, onReply, onPin, 
             {msg.quotedText}
           </div>
         )}
-        <span className={`inline-block px-3 py-1 rounded-full text-[12px] font-bold ${
-          msg.sender === "ammamma" ? "bg-[#FBE3C2] text-maroon" : "bg-white text-teal"}`}>
-          {msg.sender === "ammamma"
-            ? (elder ? "మీ గొంతు · Your voice" : "Ammamma's real voice")
-            : (elder ? "మనవడి గొంతు · His voice" : "Your voice")}
-          {msg.demo && !msg.audioId ? " · Demo" : ""}
-        </span>
+        <div className="flex items-center gap-2">
+          <CartoonAvatar role={msg.sender} size={elder ? 40 : 34} talking={realPlaying} />
+          <span className={`inline-block px-3 py-1 rounded-full text-[12px] font-bold ${
+            msg.sender === "ammamma" ? "bg-[#FBE3C2] text-maroon" : "bg-white text-teal"}`}>
+            {msg.sender === "ammamma"
+              ? (elder ? "మీ గొంతు · Your voice" : "Ammamma's real voice")
+              : (elder ? "మనవడి గొంతు · His voice" : "Your voice")}
+          </span>
+        </div>
         {msg.kind === "voice" && (
-          <div className="flex items-center gap-3 mt-2.5">
+          <div className="flex items-center gap-2.5 mt-2.5">
             <button onClick={() => void playReal()} aria-label={realPlaying ? "Pause" : "Play voice note"}
               className={`${playColor} text-paper rounded-full shrink-0 flex items-center justify-center ${elder ? "w-14 h-14" : "w-11 h-11"}`}>
               {realPlaying ? <Pause size={22} weight="fill" /> : <Play size={22} weight="fill" />}
             </button>
             <Waveform color={msg.sender === "ammamma" ? "#E9A13B" : "#146B66"}
-              progress={pb?.key === realKey ? pb.progress : 0} />
+              progress={pb?.key === realKey ? pb.progress : 0}
+              onSeek={(f) => void playReal(f)} label="Tap waveform to seek" />
             <b className="text-sm">0:{String(msg.durationSec).padStart(2, "0")}</b>
-            {!elder && (
-              <button onClick={() => { const v = !slow; setSlow(v); setPlaybackRate(v ? 0.7 : 1); }}
-                className="text-[11px] font-bold bg-[#F3E7CF] text-muted rounded-full px-2 py-0.5">
-                {slow ? "0.7x" : "1x"}
-              </button>
-            )}
+            <button onClick={cycleSpeed} aria-label={`Playback speed ${speed}x, tap to change`}
+              className="text-[12px] font-bold bg-[#F3E7CF] text-muted rounded-full px-2.5 min-h-[44px] min-w-[44px]">
+              {speed}x
+            </button>
           </div>
         )}
-        <p lang={msg.language === "telugu" ? "te" : "en"}
-          className={`font-semibold leading-relaxed mt-2 ${elder ? "text-[21px]" : "text-[17px]"} ${msg.status === "sending" ? "opacity-60" : ""}`}>
-          {msg.transcript}
+        <p lang={mainLang}
+          className={`font-semibold leading-relaxed mt-2 ${elder ? "text-[23px]" : "text-[17px]"} ${msg.status === "sending" ? "opacity-60" : ""}`}>
+          {mainText}
         </p>
-        {msg.translation && msg.translation !== msg.transcript && (
-          <p lang={msg.language === "telugu" ? "en" : "te"} className={`text-muted leading-relaxed ${elder ? "text-[17px]" : "text-[15px]"}`}>
-            {msg.translation}
+        {subText && subText !== mainText && (
+          <p lang={subLang} className={`text-muted leading-relaxed ${elder ? "text-[16px]" : "text-[15px]"}`}>
+            {subText}
           </p>
         )}
         {msg.status === "sending" && (
-          <p className="text-[13px] font-semibold text-muted mt-1.5 animate-pulse">
-            {stepLabel[msg.pipelineStep ?? "transcribe"] ?? "Sending…"}
+          <p className="text-[14px] font-semibold text-muted mt-1.5">
+            <TranslatingBuds label={stepLabel[msg.pipelineStep ?? "transcribe"] ?? "Sending…"} />
           </p>
         )}
         {msg.status === "failed" && (
           <div className="mt-2 flex items-center gap-3 flex-wrap">
-            <span className="text-[13px] font-semibold text-geru">{msg.error ?? "Something failed. Your voice note is safe."}</span>
+            <span className="text-[14px] font-semibold text-geru">
+              {elder ? "పంపడం కుదరలేదు. మీ గొంతు భద్రంగా ఉంది." : msg.error ?? "Failed to send. Your voice note is safe."}
+            </span>
             <button onClick={() => onRetry?.(msg.id)}
-              className="inline-flex items-center gap-1 text-[13px] font-bold bg-surface border border-line rounded-full px-3 py-1 text-maroon">
-              <ArrowClockwise size={14} weight="bold" /> Retry
+              className="inline-flex items-center gap-1 text-[14px] font-bold bg-surface border border-line rounded-full px-4 min-h-[44px] text-maroon">
+              <ArrowClockwise size={15} weight="bold" /> {elder ? "మళ్లీ ప్రయత్నించండి · Retry" : "Retry"}
             </button>
           </div>
         )}
@@ -166,12 +226,17 @@ export function MessageBubble({ msg, viewer, onLesson, onReact, onReply, onPin, 
                 ? (elder ? "యాప్ గొంతు · అతను ఇంగ్లీషులో వింటాడు" : "App voice · she hears Telugu")
                 : (elder ? "యాప్ గొంతు · App voice" : "App voice · English")}
             </span>
-            <div className="flex items-center gap-3 mt-1.5">
+            <div className="flex items-center gap-2.5 mt-1">
               <button onClick={() => void playApp()} aria-label="Play app voice"
-                className="bg-indigo text-paper rounded-full w-9 h-9 flex items-center justify-center shrink-0">
-                {appPlaying ? <Pause size={17} weight="fill" /> : <Play size={17} weight="fill" />}
+                className="bg-indigo text-paper rounded-full w-11 h-11 flex items-center justify-center shrink-0">
+                {appPlaying ? <Pause size={18} weight="fill" /> : <Play size={18} weight="fill" />}
               </button>
-              <Waveform color="#2F4B7C" progress={pb?.key === appKey ? pb.progress : 0} />
+              <Waveform color="#2F4B7C" progress={pb?.key === appKey ? pb.progress : 0}
+                onSeek={(f) => void playApp(f)} label="Tap waveform to seek app voice" />
+              <button onClick={cycleSpeed} aria-label={`App voice speed ${speed}x, tap to change`}
+                className="text-[12px] font-bold bg-white/70 text-indigo rounded-full px-2.5 min-h-[44px] min-w-[44px]">
+                {speed}x
+              </button>
             </div>
           </div>
         )}
@@ -179,32 +244,46 @@ export function MessageBubble({ msg, viewer, onLesson, onReact, onReply, onPin, 
           {msg.time}
           {mine && (msg.status === "heard"
             ? <span className="inline-flex items-center gap-0.5 text-teal font-bold"><Checks size={15} weight="bold" />{elder ? "విన్నాడు · Heard" : "Heard"}</span>
-            : msg.status === "sending" ? <span>Sending…</span>
-            : msg.status === "failed" ? <span className="text-geru font-bold">Not sent yet</span>
+            : msg.status === "sending" ? <span>{elder ? "పంపుతున్నాను…" : "Sending…"}</span>
+            : msg.status === "failed" ? <span className="text-geru font-bold">{elder ? "ఇంకా పంపలేదు" : "Not sent yet"}</span>
             : <span>{elder ? "పంపించారు · Sent" : "Sent"}</span>)}
         </div>
-        {msg.reacted && (
-          <span className="absolute -bottom-3 right-4 bg-surface border border-line rounded-full px-2 py-0.5">
-            <Heart size={14} weight="fill" color="#C65D7B" />
+        {reaction && (
+          <span className="absolute -bottom-3 right-4 bg-surface border border-line rounded-full px-2 py-0.5 inline-flex items-center gap-1"
+            aria-label={`Reaction: ${reaction.label}`}>
+            <reaction.icon size={14} weight="fill" color={reaction.color} />
+            <span className="text-[11px] font-bold text-muted">{reaction.label}</span>
           </span>
         )}
       </div>
       {!elder && (
-        <div className="flex gap-4 mt-1.5 ml-1">
-          <button onClick={() => onReply?.(msg)} className="text-[12px] font-semibold text-muted inline-flex items-center gap-1">
-            <ArrowBendUpLeft size={13} weight="bold" /> Reply
+        <div className="relative flex gap-1 mt-1 ml-1">
+          <button onClick={() => onReply?.(msg)} className="text-[13px] font-semibold text-muted inline-flex items-center gap-1 min-h-[44px] px-2">
+            <ArrowBendUpLeft size={14} weight="bold" /> Reply
           </button>
-          <button onClick={() => onReact?.(msg.id)} className="text-[12px] font-semibold text-muted inline-flex items-center gap-1">
-            <Heart size={13} weight={msg.reacted ? "fill" : "bold"} color="#C65D7B" /> React
+          <button onClick={() => setReactOpen(!reactOpen)} aria-expanded={reactOpen}
+            className="text-[13px] font-semibold text-muted inline-flex items-center gap-1 min-h-[44px] px-2">
+            <Heart size={14} weight={reaction ? "fill" : "bold"} color="#C65D7B" /> React
           </button>
-          <button onClick={() => onPin?.(msg.id)} className="text-[12px] font-semibold text-muted inline-flex items-center gap-1">
-            <PushPin size={13} weight={msg.pinned ? "fill" : "bold"} /> {msg.pinned ? "Unpin" : "Pin"}
+          <button onClick={() => onPin?.(msg.id)} className="text-[13px] font-semibold text-muted inline-flex items-center gap-1 min-h-[44px] px-2">
+            <PushPin size={14} weight={msg.pinned ? "fill" : "bold"} /> {msg.pinned ? "Unpin" : "Pin"}
           </button>
+          {reactOpen && (
+            <div className="absolute left-16 bottom-full mb-1 bg-surface border border-line rounded-full shadow-lg px-2 py-1 flex gap-1 z-20">
+              {REACTIONS.map((r) => (
+                <button key={r.id} aria-label={`React with ${r.label}`}
+                  onClick={() => { onReact?.(msg.id, msg.reaction === r.id ? undefined : r.id); setReactOpen(false); }}
+                  className={`w-11 h-11 rounded-full flex items-center justify-center ${msg.reaction === r.id ? "bg-[#FBE3C2]" : ""}`}>
+                  <r.icon size={22} weight="fill" color={r.color} />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       {msg.lesson && !msg.lessonDone && !mine && onLesson && (
         <button onClick={() => onLesson(msg)}
-          className="mt-2.5 w-full flex items-center gap-3 bg-[#FBEFD2] border-[1.5px] border-[#E9C98A] rounded-[18px] px-4 py-3 text-left">
+          className="mt-2.5 w-full flex items-center gap-3 bg-[#FBEFD2] border-[1.5px] border-[#E9C98A] rounded-[18px] px-4 py-3 text-left min-h-[56px]">
           <span className="w-11 h-11 rounded-full bg-turmeric flex items-center justify-center shrink-0 shadow-[0_3px_0_rgba(46,33,24,.25)]">
             <Leaf size={22} weight="fill" color="#FFF6E3" />
           </span>
@@ -218,7 +297,7 @@ export function MessageBubble({ msg, viewer, onLesson, onReact, onReply, onPin, 
         </button>
       )}
       {msg.lesson && msg.lessonDone && !mine && (
-        <div className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-bold text-teal bg-[#E2F0EC] rounded-full px-3 py-1">
+        <div className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-bold text-forest bg-[#E2F0EC] rounded-full px-3 py-1.5">
           <Leaf size={14} weight="fill" /> {elder ? "పాఠం పూర్తయింది" : "Lesson done"} · {msg.lesson.word} = {msg.lesson.meaning}
         </div>
       )}

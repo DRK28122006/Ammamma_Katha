@@ -11,6 +11,9 @@ const DEMO: Record<string, string> = {
   "ఈరోజు పప్పు, అన్నం చేశాను": "Today I made dal and rice.",
   "Save some for me, Ammamma! I will come on Sunday.": "నాకోసం కొంచెం ఉంచు అమ్మమ్మా! ఆదివారం వస్తాను.",
   "Did you have electricity then?": "అప్పుడు మీకు కరెంటు ఉండేదా?",
+  "I will come on Sunday": "ఆదివారం వస్తాను",
+  "I will come on Sunday.": "ఆదివారం వస్తాను.",
+  "ఆదివారం వస్తాను": "I will come on Sunday",
   "ఇల్లు": "house",
   "పప్పు": "dal",
 };

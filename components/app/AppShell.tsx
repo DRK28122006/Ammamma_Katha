@@ -17,7 +17,7 @@ import { LessonTab } from "../learn/LessonTab";
 import { LearnTab } from "../learn/LearnTab";
 import { KathaTab } from "../katha/KathaTab";
 import { SafetyScreen } from "../safety/SafetyScreen";
-import { Puppet } from "../puppet/Puppet";
+import { BorderBand, CartoonAvatar } from "../design/Identity";
 
 type Tab = "chat" | "learn" | "stories" | "safety";
 type ElderView = "chat" | "help" | "approve";
@@ -36,7 +36,8 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
   const [elderView, setElderView] = useState<ElderView>("chat");
   const [approveChapter, setApproveChapter] = useState<Chapter | null>(null);
   const [lesson, setLesson] = useState<{ data: LessonData; msgId?: string } | null>(null);
-  const [toast, setToast] = useState("");
+  const [toast, setToast] = useState<{ text: string; actionLabel?: string; action?: () => void } | null>(null);
+  const [dropKey, setDropKey] = useState(0);
   const [live, setLive] = useState<boolean | null>(null);
   const [banner, setBanner] = useState("");
   const [online, setOnline] = useState(true);
@@ -81,10 +82,23 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
     return () => clearTimeout(t);
   }, [role, tab, elderView, state.messages.length]);
 
-  const showToast = useCallback((t: string) => {
-    setToast(t);
-    setTimeout(() => setToast(""), 3400);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = useCallback((text: string, actionLabel?: string, action?: () => void) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast({ text, actionLabel, action });
+    toastTimer.current = setTimeout(() => setToast(null), actionLabel ? 6000 : 3400);
   }, []);
+  const toastEl = toast && (
+    <div className="absolute bottom-28 left-1/2 -translate-x-1/2 bg-ink text-paper font-bold rounded-full pl-5 pr-2 py-1.5 text-[15px] whitespace-nowrap z-30 inline-flex items-center gap-2 shadow-lg" role="status">
+      <span>{toast.text}</span>
+      {toast.actionLabel && (
+        <button onClick={() => { toast.action?.(); setToast(null); }}
+          className="bg-[#F3C26B] text-maroon font-bold rounded-full px-4 min-h-[44px]">
+          {toast.actionLabel}
+        </button>
+      )}
+    </div>
+  );
 
   const patchMsg = useCallback((id: string, patch: Partial<Message>) => {
     setState((s) => ({ ...s, messages: s.messages.map((m) => (m.id === id ? { ...m, ...patch } : m)) }));
@@ -175,6 +189,7 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
       seen: true, demo: !blob || stateRef.current.demo,
     };
     setState((s) => ({ ...s, messages: [...s.messages, msg] }));
+    setDropKey((k) => k + 1);
     if (role === "ammamma") showToast("పంపించారు · Sent");
     void (async () => {
       if (blob && msg.audioId) await putAudio(msg.audioId, blob);
@@ -268,15 +283,21 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
 
   const handlers: BubbleHandlers = useMemo(() => ({
     onLesson: (msg) => { if (msg.lesson) setLesson({ data: msg.lesson, msgId: msg.id }); },
-    onReact: (id) => setState((s) => ({ ...s, messages: s.messages.map((m) => m.id === id ? { ...m, reacted: !m.reacted } : m) })),
-    onPin: (id) => setState((s) => ({ ...s, messages: s.messages.map((m) => m.id === id ? { ...m, pinned: !m.pinned } : m) })),
+    onReact: (id, reaction) => setState((s) => ({ ...s, messages: s.messages.map((m) => m.id === id ? { ...m, reaction, reacted: !!reaction } : m) })),
+    onPin: (id) => {
+      const wasPinned = stateRef.current.messages.find((m) => m.id === id)?.pinned;
+      setState((s) => ({ ...s, messages: s.messages.map((m) => m.id === id ? { ...m, pinned: !m.pinned } : m) }));
+      showToast(wasPinned ? "Unpinned" : "Pinned", "Undo", () => {
+        setState((s) => ({ ...s, messages: s.messages.map((m) => m.id === id ? { ...m, pinned: !!wasPinned } : m) }));
+      });
+    },
     onRetry: retryMsg,
     onHeard: (id) => setState((s) => ({
       ...s,
       messages: s.messages.map((m) => (m.id === id && m.status === "sent" ? { ...m, status: "heard" as const, seen: true } : m)),
     })),
     onAppVoiceReady: (id, audioId) => patchMsg(id, { appVoiceAudioId: audioId }),
-  }), [patchMsg, retryMsg]);
+  }), [patchMsg, retryMsg, showToast]);
 
   const threadsReady = useMemo(() => {
     const byThread = new Map<string, Message[]>();
@@ -337,19 +358,32 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
 
   const pendingChapter = state.chapters.find((c) => c.status === "pending") ?? null;
 
+  const HELP_TE = "నమస్తే అమ్మమ్మ. మాట్లాడాలంటే పెద్ద మైక్ నొక్కండి. మనవడి సందేశం వినాలంటే నీలం బటన్ నొక్కండి. పాఠం కోసం పసుపు కార్డు నొక్కండి.";
+  async function speakHelp() {
+    const res = await apiSpeak(HELP_TE, "te-IN").catch(() => null);
+    if (res?.ok && res.data.audioBase64) {
+      await playBlob("help", base64ToBlob(res.data.audioBase64));
+      return;
+    }
+    await speakText("help", HELP_TE, "te-IN");
+  }
+
   if (role === "ammamma") {
     const chapterToDecide = approveChapter ?? pendingChapter ?? state.chapters[0];
     return (
       <div className="h-dvh flex flex-col bg-paper max-w-2xl mx-auto w-full relative">
         {elderView === "chat" && (
-          <ElderChat messages={state.messages} pendingChapter={pendingChapter} banner={banner}
+          <ElderChat messages={state.messages} pendingChapter={pendingChapter} banner={banner} dropKey={dropKey}
             onSendVoice={(blob, dur) => sendVoice(blob, dur)}
             handlers={handlers}
-            onHelp={() => setElderView("help")}
-            onApproveChapter={(c) => { setApproveChapter(c); setElderView("approve"); }} />
+            onHelp={() => { setElderView("help"); void speakHelp(); }}
+            onApproveChapter={(c) => { setApproveChapter(c); setElderView("approve"); }}
+            onDecideChapter={decideChapter} />
         )}
         {elderView === "help" && (
-          <div className="px-7 py-7 overflow-y-auto">
+          <div className="flex-1 flex flex-col min-h-0">
+            <BorderBand compact />
+            <div className="px-7 py-7 overflow-y-auto">
             <h2 lang="te" className="text-[30px] font-bold text-maroon">సహాయం · Help</h2>
             <div className="flex gap-4 py-6 border-b-2 border-line">
               <span className="w-[62px] h-[62px] rounded-full bg-indigo flex items-center justify-center shrink-0"><SpeakerHigh size={31} weight="fill" color="#FFF6E3" /></span>
@@ -357,9 +391,9 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
                 <b className="text-[21px]">వినండి · Listen</b>
                 <p className="text-muted text-[17px] leading-relaxed mt-1">ఏదైనా అర్థం కాకపోతే, నేను చెబుతాను.<br />If anything is unclear, I will explain.</p>
                 <button
-                  onClick={() => void speakText("help", "నమస్తే అమ్మమ్మ. మాట్లాడాలంటే పెద్ద మైక్ నొక్కండి. మనవడి సందేశం వినాలంటే నీలం బటన్ నొక్కండి.", "te-IN")}
-                  className="mt-3 inline-flex items-center gap-2 bg-indigo text-paper font-bold rounded-full px-5 py-2.5 text-[16px]">
-                  <Play size={18} weight="fill" /> వినండి · Listen
+                  onClick={() => void speakHelp()}
+                  className="mt-3 inline-flex items-center gap-2 bg-indigo text-paper font-bold rounded-full px-5 min-h-[52px] text-[16px]">
+                  <Play size={18} weight="fill" /> వినండి · Listen <span className="text-[12px] opacity-85">యాప్ గొంతు · App voice</span>
                 </button>
               </div>
             </div>
@@ -378,16 +412,18 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
               మీ కథ చూడండి · SEE YOUR STORY
             </button>
             <button onClick={() => setElderView("chat")}
-              className="mt-3 w-full bg-maroon text-paper font-bold text-[20px] rounded-2xl py-4 shadow-[0_4px_0_#5C1F1A]">
+              className="mt-3 w-full bg-forest text-paper font-bold text-[20px] rounded-2xl py-4 min-h-[60px] shadow-[0_4px_0_#083D27]">
               మనవడితో మాట్లాడండి · TALK
             </button>
+            </div>
           </div>
         )}
         {elderView === "approve" && chapterToDecide && (
           <div className="overflow-y-auto">
-            <div className="bg-gradient-to-b from-[#BFE3F2] to-[#FBEFD2] rounded-b-[36px] pt-8 pb-2 flex items-end justify-center gap-6">
-              <Puppet role="ammamma" size={130} />
-              <Puppet role="grandchild" mood="listening" size={104} />
+            <BorderBand compact />
+            <div className="pt-6 flex items-end justify-center gap-5">
+              <CartoonAvatar role="ammamma" size={112} smile />
+              <CartoonAvatar role="grandchild" size={92} smile />
             </div>
             <div className="px-7 py-7">
               <h2 lang="te" className="text-[28px] font-bold leading-snug">మీ కథ సిద్ధంగా ఉంది</h2>
@@ -403,25 +439,31 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
                   </div>
                 ))}
               </div>
-              <button onClick={() => decideChapter(chapterToDecide, true)}
-                className="mt-8 w-full bg-maroon text-paper font-bold text-[20px] rounded-2xl py-4 shadow-[0_4px_0_#5C1F1A]">
-                అందరితో పంచుకోండి · SHARE
-              </button>
-              <button onClick={() => decideChapter(chapterToDecide, false)}
-                className="mt-3 w-full bg-paper text-teal font-bold text-[18px] rounded-2xl py-4 border-2 border-line shadow-[0_4px_0_#EAD9BE]">
-                మన మధ్యే ఉంచండి · KEEP PRIVATE
-              </button>
+              <p lang="te" className="text-[20px] font-bold mt-8">ఈ కథను అందరితో పంచుకోవాలా?</p>
+              <div className="flex gap-3 mt-3">
+                <button onClick={() => decideChapter(chapterToDecide, true)}
+                  className="flex-1 bg-forest text-paper font-bold text-[20px] rounded-2xl py-4 min-h-[60px] shadow-[0_4px_0_#083D27]" lang="te">
+                  అవును · YES, SHARE
+                </button>
+                <button onClick={() => decideChapter(chapterToDecide, false)}
+                  className="flex-1 bg-paper text-teal font-bold text-[20px] rounded-2xl py-4 min-h-[60px] border-2 border-line shadow-[0_4px_0_#EAD9BE]" lang="te">
+                  వద్దు · NO
+                </button>
+              </div>
+              <p lang="te" className="text-muted text-[16px] mt-2">వద్దు అంటే కథ మన మధ్యే ఉంటుంది · No keeps it between you two.</p>
               <p className="text-center text-muted text-[16px] leading-relaxed mt-5">
                 మీరు ఒప్పుకుంటేనే పంచుకుంటాము.<br />Shared only if you agree.
               </p>
             </div>
           </div>
         )}
-        <button onClick={() => setRole("grandchild")}
-          className="absolute bottom-2 left-2 text-[11px] font-bold bg-surface/90 border border-line rounded-full px-2.5 py-1 inline-flex items-center gap-1 text-muted z-10">
-          <ArrowsLeftRight size={12} weight="bold" /> Demo: switch view
-        </button>
-        {toast && <div className="absolute bottom-36 left-1/2 -translate-x-1/2 bg-ink text-paper font-bold rounded-full px-5 py-2.5 text-[15px] whitespace-nowrap z-10">{toast}</div>}
+        {live !== true && (
+          <button onClick={() => setRole("grandchild")}
+            className="absolute top-[118px] left-2 text-[11px] font-bold bg-surface/90 border border-line rounded-full px-3 min-h-[44px] inline-flex items-center gap-1 text-muted z-10">
+            <ArrowsLeftRight size={12} weight="bold" /> Demo: switch view
+          </button>
+        )}
+        {toastEl}
       </div>
     );
   }
@@ -446,16 +488,18 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
           <Flame size={23} weight="fill" /> {streak}-day streak
         </div>
         <p className="px-2 text-muted text-[14px] mt-1">Learning only · {state.freeze} freeze days</p>
-        <button onClick={() => setRole("ammamma")} className="mt-auto px-2 text-left text-muted text-[14px] font-semibold inline-flex items-center gap-1.5">
-          <ArrowsLeftRight size={15} weight="bold" /> Demo mode · Switch to Ammamma view
-        </button>
+        {live !== true && (
+          <button onClick={() => setRole("ammamma")} className="mt-auto px-2 text-left text-muted text-[14px] font-semibold inline-flex items-center gap-1.5 min-h-[44px]">
+            <ArrowsLeftRight size={15} weight="bold" /> Demo mode · Switch to Ammamma view
+          </button>
+        )}
       </aside>
 
       <main className="flex-1 min-w-0 flex flex-col">
         <div className="flex-1 min-h-0 overflow-y-auto">
           {tab === "chat" && (
             <div className="h-full max-w-[680px] mx-auto w-full">
-              <ChatScreen messages={state.messages} live={live} banner={banner}
+              <ChatScreen messages={state.messages} live={live} banner={banner} dropKey={dropKey}
                 onSendVoice={(blob, dur, thread, quote) => sendVoice(blob, dur, thread, quote)}
                 onSendText={(text, thread, quote) => sendText(text, thread, quote)}
                 handlers={handlers}
@@ -509,14 +553,14 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
         <nav className="lg:hidden flex gap-1.5 bg-surface border-t-2 border-line px-3.5 pt-2 pb-4 shrink-0">
           {TABS.map((t) => (
             <button key={t.id} onClick={() => setTab(t.id)}
-              className={`flex-1 text-center py-1.5 rounded-[14px] ${tab === t.id ? "bg-[#FBE3C2]" : ""}`}>
+              className={`flex-1 text-center py-2 min-h-[56px] rounded-[14px] ${tab === t.id ? "bg-[#FBE3C2]" : ""}`}>
               <t.icon size={27} weight="fill" color={tab === t.id ? "#7B2D26" : "#B9A58C"} className="mx-auto" />
               <div className={`text-[12px] font-bold ${tab === t.id ? "text-maroon" : "text-[#B9A58C]"}`}>{t.label}</div>
             </button>
           ))}
         </nav>
       </main>
-      {toast && <div className="absolute bottom-28 left-1/2 -translate-x-1/2 bg-ink text-paper font-bold rounded-full px-5 py-2.5 text-[15px] whitespace-nowrap z-10">{toast}</div>}
+      {toastEl}
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { MessageBubble } from "./MessageBubble";
 
 export interface BubbleHandlers {
   onLesson?: (msg: Message) => void;
-  onReact?: (msgId: string) => void;
+  onReact?: (msgId: string, reaction?: string) => void;
   onReply?: (msg: Message) => void;
   onPin?: (msgId: string) => void;
   onRetry?: (msgId: string) => void;
@@ -23,6 +23,7 @@ export function ChatMessages({ messages, viewer, handlers }: {
   const firstUnread = messages.findIndex((m) => m.sender !== viewer && !m.seen);
   const pinned = messages.filter((m) => m.pinned);
 
+  const seenCount = useRef(messages.length);
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.length]);
@@ -41,7 +42,7 @@ export function ChatMessages({ messages, viewer, handlers }: {
         </div>
       )}
       {messages.map((m, i) => (
-        <div key={m.id}>
+        <div key={m.id} className={i >= seenCount.current ? "ak-msg-in" : ""}>
           {i === firstUnread && (
             <div className="text-center mb-3">
               <span className="inline-block px-3.5 py-1 rounded-full bg-[#DFF2E4] text-[12px] font-bold text-teal">

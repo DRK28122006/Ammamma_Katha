@@ -12,10 +12,14 @@
   --line: #EAD9BE;
   --maroon: #7B2D26;
   --teal: #146B66;
+  --forest: #0E5A3C;
+  --gold: #C9962E;
   --turmeric: #E9A13B;
   --indigo: #2F4B7C;
   --geru: #B5442C;
 }
+
+html { font-size: 100%; }
 
 body {
   font-family: 'Hind Guntur', system-ui, sans-serif;
@@ -26,16 +30,79 @@ body {
 
 [lang="te"] { line-height: 1.65; }
 
+/* Every button sinks slightly on press (100ms), per design handoff. */
+button {
+  transition: transform 100ms ease, background-color 150ms ease, opacity 150ms ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+button:active:not(:disabled) { transform: translateY(2px) scale(0.99); }
+button:disabled { cursor: not-allowed; }
+
 @keyframes bob {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-4px); }
 }
 
+/* Voice note sent: flower drops onto the jasmine string and settles (600ms). */
+@keyframes ak-flower-drop {
+  0% { transform: translate(-50%, -26px) rotate(-24deg) scale(0.6); opacity: 0; }
+  55% { transform: translate(-50%, 16px) rotate(10deg) scale(1.08); opacity: 1; }
+  78% { transform: translate(-50%, 10px) rotate(-5deg) scale(1); }
+  100% { transform: translate(-50%, 13px) rotate(0deg) scale(1); opacity: 1; }
+}
+.ak-flower-drop { animation: ak-flower-drop 600ms ease-out both; pointer-events: none; z-index: 30; }
+
+/* New message slides up and fades in (250ms). */
+@keyframes ak-msg-in {
+  from { transform: translateY(14px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.ak-msg-in { animation: ak-msg-in 250ms ease-out both; }
+
+/* Translating: three jasmine buds pulse in turn. */
+@keyframes ak-bud-pulse {
+  0%, 100% { transform: scale(0.82); opacity: 0.55; }
+  45% { transform: scale(1.18); opacity: 1; }
+}
+.ak-bud-pulse { animation: ak-bud-pulse 900ms ease-in-out infinite; transform-origin: 50% 85%; }
+
+/* Correct answer: bud opens (500ms). Word unlocked: bud blooms (700ms). */
+@keyframes ak-bloom {
+  0% { transform: scale(0.35) rotate(-30deg); opacity: 0.4; }
+  60% { transform: scale(1.22) rotate(8deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+.ak-bloom { animation: ak-bloom 500ms ease-out both; transform-origin: 50% 60%; }
+.ak-bloom-slow { animation: ak-bloom 700ms ease-out both; transform-origin: 50% 60%; }
+
+/* Wrong answer: option nudges sideways once (200ms). */
+@keyframes ak-nudge {
+  0%, 100% { transform: translateX(0); }
+  30% { transform: translateX(-7px); }
+  65% { transform: translateX(6px); }
+}
+.ak-nudge { animation: ak-nudge 200ms ease-in-out; }
+
+/* Chapter switch cross-fade (200ms). */
+@keyframes ak-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.ak-fade-in { animation: ak-fade-in 200ms ease-out both; }
+
+/* Recording ring follows voice volume (scale set inline from analyser). */
+.ak-rec-ring { transition: transform 120ms ease-out, opacity 120ms ease-out; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+  .ak-msg-in, .ak-fade-in { animation: ak-fade-in 120ms ease-out both !important; }
+  .ak-flower-drop, .ak-bloom, .ak-bloom-slow, .ak-nudge, .ak-bud-pulse { animation: none !important; }
+  button:active:not(:disabled) { transform: none; }
 }
 
 :focus-visible {
