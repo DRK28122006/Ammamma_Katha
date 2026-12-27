@@ -4,7 +4,16 @@
 //   or put SARVAM_API_KEY=... in .env.local and run: node scripts/smoke-sarvam.mjs
 // Checks: Mayura translate, Bulbul TTS, Saaras STT (round-trips the TTS audio),
 // Sarvam 105B lesson JSON. Exit code 0 only if all four pass.
-import { readFileSync, existsSync } from "node:fs";
+//
+// Ear-test the grandmother voice (Bulbul only, saves WAVs to listen to):
+//   node scripts/smoke-sarvam.mjs --voice
+// Writes scripts/voice-samples/*.wav: neutral priya vs the ammamma default
+// (priya pitch -0.2 pace 0.85) vs neha with ammamma params vs deeper/slower
+// priya. Play them, pick one, then set it in .env.local if it is not the
+// default: SARVAM_VOICE_AMMAMMA_SPEAKER / _PITCH / _PACE (see
+// lib/server-sarvam.ts VOICE_PROFILES — keep the constants below in sync).
+// A 402 stops the run immediately: credits finished, never retry.
+import { readFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 
 let key = process.env.SARVAM_API_KEY;
 if (!key && existsSync(".env.local")) {
@@ -27,6 +36,53 @@ function hint(status) {
   if (status === 403) return "key rejected (403) — check the key";
   if (status === 429) return "rate limited (429) — wait and retry";
   return `HTTP ${status}`;
+}
+
+// Ammamma voice config — mirror of lib/server-sarvam.ts VOICE_PROFILES.ammamma
+// (documented: bulbul:v3 Telugu female priya/neha; pitch -0.5..0.5; pace 0.5..2.0).
+const AMMAMMA = {
+  model: "bulbul:v3",
+  speaker: process.env.SARVAM_VOICE_AMMAMMA_SPEAKER || "priya",
+  pitch: Number(process.env.SARVAM_VOICE_AMMAMMA_PITCH ?? -0.2),
+  pace: Number(process.env.SARVAM_VOICE_AMMAMMA_PACE ?? 0.85),
+};
+const VOICE_LINE = "అప్పుడు మీకు కరెంటు ఉండేదా? మా చిన్నప్పుడు ఇంట్లో దీపం వెలిగించేవాళ్ళం.";
+
+async function bulbul(text, { speaker, pitch, pace }) {
+  const res = await fetch(`${BASE}/text-to-speech`, {
+    method: "POST",
+    headers: { ...headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ text, language_code: "te-IN", model: AMMAMMA.model, speaker, pitch, pace }),
+  });
+  const data = await res.json().catch(() => ({}));
+  const first = Array.isArray(data.audios) ? data.audios[0] : null;
+  const b64 = typeof first === "string" ? first : first?.audio;
+  return { status: res.status, wav: res.ok && b64 ? Buffer.from(b64, "base64") : null };
+}
+
+if (process.argv.includes("--voice")) {
+  const variants = [
+    ["1-priya-neutral", { speaker: "priya", pitch: 0, pace: 1.0 }],
+    ["2-ammamma-default", { speaker: AMMAMMA.speaker, pitch: AMMAMMA.pitch, pace: AMMAMMA.pace }],
+    ["3-neha-ammamma-params", { speaker: "neha", pitch: AMMAMMA.pitch, pace: AMMAMMA.pace }],
+    ["4-priya-deeper-slower", { speaker: "priya", pitch: -0.35, pace: 0.8 }],
+  ];
+  mkdirSync("scripts/voice-samples", { recursive: true });
+  console.log(`Line: ${VOICE_LINE}`);
+  for (const [name, cfg] of variants) {
+    try {
+      const { status, wav } = await bulbul(VOICE_LINE, cfg);
+      if (status === 402) { report(name, false, "credits finished (402) — stopping, top up credits first"); break; }
+      if (wav) writeFileSync(`scripts/voice-samples/${name}.wav`, wav);
+      report(name, Boolean(wav), wav
+        ? `scripts/voice-samples/${name}.wav (${wav.length} bytes, speaker=${cfg.speaker} pitch=${cfg.pitch} pace=${cfg.pace})`
+        : hint(status));
+    } catch (e) { report(name, false, String(e)); }
+  }
+  console.log(failures === 0
+    ? "\nPlay the WAVs in scripts/voice-samples and pick the oldest-sounding grandmother."
+    : `\n${failures} voice variant(s) failed.`);
+  process.exit(failures === 0 ? 0 : 1);
 }
 
 // 1) Mayura translate en -> te
@@ -57,16 +113,18 @@ try {
     body: JSON.stringify({
       text: telugu || "అప్పుడు మీకు కరెంటు ఉండేదా?",
       language_code: "te-IN",
-      model: "bulbul:v3",
-      speaker: "priya",
+      model: AMMAMMA.model,
+      speaker: AMMAMMA.speaker,
+      pitch: AMMAMMA.pitch,
+      pace: AMMAMMA.pace,
     }),
   });
   const data = await res.json().catch(() => ({}));
   const first = Array.isArray(data.audios) ? data.audios[0] : null;
   const b64 = typeof first === "string" ? first : first?.audio;
   if (res.ok && b64) wav = Buffer.from(b64, "base64");
-  report("Bulbul TTS (bulbul:v3/priya)", Boolean(wav), wav ? `${wav.length} bytes WAV` : hint(res.status));
-} catch (e) { report("Bulbul TTS (bulbul:v3/priya)", false, String(e)); }
+  report(`Bulbul TTS ammamma (${AMMAMMA.model}/${AMMAMMA.speaker} pitch=${AMMAMMA.pitch} pace=${AMMAMMA.pace})`, Boolean(wav), wav ? `${wav.length} bytes WAV` : hint(res.status));
+} catch (e) { report("Bulbul TTS ammamma", false, String(e)); }
 
 // 3) Saaras STT round-trip on the TTS audio
 try {
