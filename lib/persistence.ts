@@ -43,6 +43,7 @@ export interface Message {
   lesson?: LessonData;
   lessonDone?: boolean;
   reacted?: boolean;
+  reaction?: string;
   pinned?: boolean;
   quotedId?: string;
   quotedText?: string;
@@ -119,7 +120,11 @@ export function demoLessonFor(sentence: string, learner: Role): LessonData {
   const hit = WORDS.find((w) => sentence.includes(w.telugu) || sentence.toLowerCase().includes(w.english));
   if (hit) return lessonForWord(hit, learner);
   if (learner === "ammamma") {
-    return { id: "electricity", word: "electricity", meaning: "కరెంటు", options: ELECTRICITY.options, correct: "కరెంటు", learnLang: "english" };
+    // Her lesson comes from his actual message (Sunday), never an unrelated word.
+    if (/sunday/i.test(sentence) || sentence.includes("ఆదివారం")) {
+      return { id: "sunday", word: "Sunday", meaning: "ఆదివారం", options: ["ఆదివారం", "సోమవారం", "శుక్రవారం"], correct: "ఆదివారం", learnLang: "english" };
+    }
+    return { id: "sunday", word: "Sunday", meaning: "ఆదివారం", options: ["ఆదివారం", "సోమవారం", "శుక్రవారం"], correct: "ఆదివారం", learnLang: "english" };
   }
   return lessonForWord(WORDS[0], learner);
 }
@@ -189,7 +194,7 @@ export const SEED_MESSAGES: Message[] = [
 export const SEED_CHAPTERS: Chapter[] = [
   {
     id: "ch-home", title: "Childhood Home", titleTelugu: "చిన్నప్పటి ఇల్లు", thread: "Childhood home",
-    msgIds: ["s-home-1", "s-home-2", "s-home-3", "s-home-4"], status: "private", createdAt: T0, seeded: true,
+    msgIds: ["s-home-1", "s-home-2", "s-home-3", "s-home-4"], status: "approved", createdAt: T0, seeded: true,
   },
   {
     id: "ch-food", title: "Pappu Annam", titleTelugu: "పప్పు అన్నం", thread: "Today's food",

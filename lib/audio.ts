@@ -223,7 +223,7 @@ export function speakText(key: string, text: string, lang: "te-IN" | "en-IN", ra
   return new Promise((resolve) => {
     const u = new SpeechSynthesisUtterance(text);
     u.lang = lang;
-    u.rate = rate === 1 ? 0.95 : 0.7;
+    u.rate = rate === 1 ? 0.95 : rate;
     const voices = speechSynthesis.getVoices();
     const voice = voices.find((v) => v.lang.toLowerCase().startsWith(lang.slice(0, 2)));
     if (voice) u.voice = voice;
@@ -252,4 +252,17 @@ export function speakText(key: string, text: string, lang: "te-IN" | "en-IN", ra
 
 export function setPlaybackRate(rate: number) {
   if (audioEl) audioEl.playbackRate = rate;
+}
+
+/** Tap-to-seek on a waveform: fraction 0..1 of the current note. */
+export function seekPlayback(fraction: number): boolean {
+  if (!audioEl || !audioEl.duration || !current) return false;
+  audioEl.currentTime = Math.min(0.99, Math.max(0, fraction)) * audioEl.duration;
+  current = { ...current, progress: Math.min(0.99, Math.max(0, fraction)) };
+  notify();
+  return true;
+}
+
+export function currentPlaybackKey(): string | null {
+  return current?.key ?? null;
 }
