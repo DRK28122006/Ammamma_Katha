@@ -1,50 +1,449 @@
-@import url('https://fonts.googleapis.com/css2?family=Hind+Guntur:wght@400;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Baloo+Tammudu+2:wght@500;600;700;800&display=swap');
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Ammamma Katha shell system
+ * Breakpoints: <768 phone (bottom nav) · 768-1023 tablet (icon rail,
+ * centred column) · >=1024 laptop (sidebar + wide content) ·
+ * >=1280 wide laptop (content column + side panel).
+ * All motion is transform/opacity only.
+ */
 :root {
-  --paper: #FFF6E3;
-  --surface: #FFFDF6;
-  --ink: #2E2118;
-  --muted: #6B5546;
-  --line: #EAD9BE;
-  --maroon: #7B2D26;
-  --teal: #146B66;
-  --forest: #0E5A3C;
-  --gold: #C9962E;
-  --turmeric: #E9A13B;
-  --indigo: #2F4B7C;
-  --geru: #B5442C;
+  --paper: #f7f8f2;
+  --surface: #ffffff;
+  --ink: #17231d;
+  --muted: #4f5b55;
+  --line: #b9c4bc;
+  --maroon: #7a1e3a;
+  --teal: #14523b;
+  --forest: #14523b;
+  --gold: #7a4f00;
+  --turmeric: #ffebba;
+  --indigo: #154a75;
+  --geru: #7a1e3a;
+
+  /* Safe areas (notch / home indicator / rounded corners). */
+  --ak-safe-top: env(safe-area-inset-top, 0px);
+  --ak-safe-right: env(safe-area-inset-right, 0px);
+  --ak-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --ak-safe-left: env(safe-area-inset-left, 0px);
+
+  /* Phone chrome heights, used to clear composer + bottom nav. */
+  --ak-bottom-nav-h: 68px;
+  --ak-composer-h: 80px;
+  --ak-elder-composer-h: 196px;
+
+  /* Motion tokens: one spring family everywhere. */
+  --ak-ease-spring: cubic-bezier(.22, 1.25, .36, 1);
+  --ak-ease-soft-spring: cubic-bezier(.22, 1.12, .36, 1);
+  --ak-ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ak-ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --ak-dur-fast: 160ms;
+  --ak-dur-med: 300ms;
+  --ak-dur-slow: 440ms;
 }
 
-html { font-size: 100%; }
+html {
+  font-size: 100%;
+  height: 100%;
+  /* Stop pull-to-refresh / rubber-banding from moving the app shell. */
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+}
 
 body {
-  font-family: 'Hind Guntur', system-ui, sans-serif;
+  font-family: 'Baloo Tammudu 2', system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 500;
   background: var(--paper);
   color: var(--ink);
-  line-height: 1.55;
+  line-height: 1.42;
+  min-height: 100%;
+  overflow-x: hidden;
 }
 
-[lang="te"] { line-height: 1.65; }
+[lang="te"] { line-height: 1.42; }
 
-/* Every button sinks slightly on press (100ms), per design handoff. */
+/* ------------------------------------------------------------------ */
+/* App shell layout                                                    */
+/* ------------------------------------------------------------------ */
+
+/* Full-viewport app frame. dvh tracks the mobile URL bar / keyboard;
+   vh + svh are fallbacks for older engines. Never scrolls itself:
+   exactly one inner region scrolls per screen. */
+.ak-app {
+  height: 100vh;
+  height: 100svh;
+  height: 100dvh;
+  width: 100%;
+  max-width: 100%;
+  display: flex;
+  overflow: hidden;
+  background: var(--paper);
+  padding-top: var(--ak-safe-top);
+  padding-left: var(--ak-safe-left);
+  padding-right: var(--ak-safe-right);
+  position: relative;
+}
+
+/* Elder view: no tabs at any size. Column stays readable on laptop
+   instead of stretching; bottom padding clears the home indicator
+   under the big mic composer. */
+.ak-app--elder {
+  flex-direction: column;
+  margin-inline: auto;
+  padding-bottom: calc(8px + var(--ak-safe-bottom));
+}
+@media (min-width: 640px) { .ak-app--elder { max-width: 620px; } }
+@media (min-width: 1024px) { .ak-app--elder { max-width: 680px; } }
+
+/* Lesson takeover: its own scroll region, safe-area padded. */
+.ak-lesson {
+  height: 100vh;
+  height: 100svh;
+  height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  background: var(--paper);
+  padding-top: var(--ak-safe-top);
+  padding-left: var(--ak-safe-left);
+  padding-right: var(--ak-safe-right);
+  padding-bottom: calc(16px + var(--ak-safe-bottom));
+}
+
+/* Sidebar: hidden on phone, icon rail on tablet, full nav on laptop. */
+.ak-sidebar { display: none; }
+@media (min-width: 768px) {
+  .ak-sidebar {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    width: 96px;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 24px 12px calc(20px + var(--ak-safe-bottom));
+    border-right: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  }
+}
+@media (min-width: 1024px) {
+  .ak-sidebar { width: 272px; padding-inline: 20px; }
+}
+@media (min-width: 1536px) {
+  .ak-sidebar { width: 296px; }
+}
+
+/* Brand: monogram on the rail, full name on laptop. */
+.ak-brand-full { display: none; }
+.ak-brand-short { display: block; }
+.ak-sidebar-extra { display: none; }
+@media (min-width: 1024px) {
+  .ak-brand-full { display: block; }
+  .ak-brand-short { display: none; }
+  .ak-sidebar-extra { display: block; }
+  span.ak-sidebar-extra { display: inline-flex; }
+}
+
+/* Sidebar / rail nav button. */
+.ak-nav-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 6px;
+  border-radius: 16px;
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1.28;
+  color: var(--muted);
+  transition: transform var(--ak-dur-fast) var(--ak-ease-spring),
+    background-color var(--ak-dur-med) ease, color var(--ak-dur-med) ease;
+}
+.ak-nav-btn svg {
+  transition: transform var(--ak-dur-med) var(--ak-ease-spring);
+}
+.ak-nav-btn[data-active="true"] {
+  background: #dff0dc;
+  color: var(--forest);
+}
+.ak-nav-btn[data-active="true"] svg { transform: scale(1.12); }
+@media (min-width: 1024px) {
+  .ak-nav-btn {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 14px;
+    min-height: 56px;
+    padding: 14px 16px;
+    font-size: 16px;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .ak-nav-btn:hover { background: color-mix(in srgb, #dff0dc 55%, transparent); }
+  .ak-nav-btn:hover svg { transform: translateY(-1px) scale(1.06); }
+  .ak-nav-btn[data-active="true"]:hover svg { transform: scale(1.12); }
+}
+
+/* Main column + stage (content, plus side panel on wide laptop). */
+.ak-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.ak-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+.ak-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+/* The one scroll region for non-chat tabs. Chat keeps its own internal
+   message scroller, so the chat wrapper must not scroll as well. */
+.ak-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  scroll-padding-bottom: 24px;
+}
+/* Flex-column scroll regions must scroll, not squash their children. */
+.ak-scroll > *, .ak-sidepanel > *, .ak-sidebar > * { flex-shrink: 0; }
+.ak-no-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Chat column: full-bleed on phone, a proper column (not a stretched
+   phone) on tablet/laptop. Bottom padding keeps the composer off the
+   bottom-nav card. */
+.ak-chat-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  width: 100%;
+  margin-inline: auto;
+  padding-bottom: 6px;
+}
+@media (min-width: 640px) { .ak-chat-wrap { max-width: 680px; } }
+@media (min-width: 1024px) {
+  .ak-chat-wrap { max-width: 760px; padding-bottom: calc(14px + var(--ak-safe-bottom)); }
+}
+@media (min-width: 1440px) { .ak-chat-wrap { max-width: 800px; } }
+
+/* Tab screens (Learn / Stories / Safety / Lesson) cap themselves at
+   430px internally. Widen that cap with the viewport from the shell so
+   laptop shows a real content column, without editing those screens. */
+@media (min-width: 640px) {
+  .ak-content [class*="max-w-[430px]"],
+  .ak-lesson [class*="max-w-[430px]"] { max-width: 640px; }
+}
+@media (min-width: 1024px) {
+  .ak-content [class*="max-w-[430px]"] { max-width: 780px; }
+  .ak-lesson [class*="max-w-[430px]"] { max-width: 720px; }
+  /* Roomier page gutters on laptop. */
+  .ak-content [class~="px-5"],
+  .ak-lesson [class~="px-5"] { padding-inline: 28px; }
+}
+@media (min-width: 1440px) {
+  .ak-content [class*="max-w-[430px]"] { max-width: 840px; }
+}
+
+/* Side panel: wide laptop only, beside the content column. */
+.ak-sidepanel { display: none; }
+@media (min-width: 1280px) {
+  .ak-sidepanel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    flex: none;
+    width: 320px;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 28px 24px calc(28px + var(--ak-safe-bottom));
+    border-left: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+    animation: ak-side-in var(--ak-dur-slow) var(--ak-ease-out) backwards;
+  }
+}
+@media (min-width: 1536px) { .ak-sidepanel { width: 352px; } }
+
+/* Bottom nav: phone only, floating card clear of the home indicator. */
+.ak-bottom-nav {
+  flex: none;
+  display: flex;
+  margin: 6px max(16px, var(--ak-safe-left)) calc(10px + var(--ak-safe-bottom))
+    max(16px, var(--ak-safe-right));
+  background: var(--surface);
+  border-radius: 22px;
+  padding: 6px;
+  box-shadow: 0 8px 28px rgb(23 35 29 / 0.10);
+  z-index: 20;
+}
+@media (min-width: 768px) { .ak-bottom-nav { display: none; } }
+
+.ak-bottom-nav-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 56px;
+  padding: 6px 4px;
+  border-radius: 16px;
+  transition: transform var(--ak-dur-fast) var(--ak-ease-spring),
+    background-color var(--ak-dur-med) ease;
+}
+.ak-bottom-nav-btn svg {
+  transition: transform var(--ak-dur-med) var(--ak-ease-spring);
+}
+.ak-bottom-nav-btn[data-active="true"] { background: #dff0dc; }
+.ak-bottom-nav-btn[data-active="true"] svg { transform: translateY(-1px) scale(1.14); }
+
+/* Toast: wraps instead of clipping on a 390px phone, clears the
+   bottom nav (+ composer in chat) and the safe area. */
+.ak-toast {
+  position: absolute;
+  z-index: 50;
+  left: max(16px, var(--ak-safe-left));
+  right: max(16px, var(--ak-safe-right));
+  bottom: calc(var(--ak-bottom-nav-h) + 22px + var(--ak-safe-bottom));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--ink);
+  color: #fff;
+  font-weight: 700;
+  font-size: 14px;
+  line-height: 1.35;
+  border-radius: 24px;
+  padding: 6px 8px 6px 20px;
+  box-shadow: 0 12px 32px rgb(23 35 29 / 0.28);
+  animation: ak-toast-in var(--ak-dur-slow) var(--ak-ease-spring) backwards;
+}
+.ak-toast > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ak-toast--above-composer {
+  bottom: calc(var(--ak-bottom-nav-h) + var(--ak-composer-h) + 24px + var(--ak-safe-bottom));
+}
+.ak-toast--elder {
+  bottom: calc(var(--ak-elder-composer-h) + 16px + var(--ak-safe-bottom));
+}
+@media (min-width: 768px) {
+  .ak-toast {
+    left: auto;
+    right: 24px;
+    width: min(420px, calc(100% - 48px));
+    bottom: calc(24px + var(--ak-safe-bottom));
+  }
+  .ak-toast--above-composer { bottom: calc(var(--ak-composer-h) + 28px + var(--ak-safe-bottom)); }
+  .ak-toast--elder { bottom: calc(var(--ak-elder-composer-h) + 16px + var(--ak-safe-bottom)); }
+}
+
+/* Thin, quiet scrollbars on laptop; hidden on phone as designed. */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; }
+@media (min-width: 1024px) and (hover: hover) {
+  .ak-scroll, .ak-sidepanel, .ak-sidebar, .ak-lesson,
+  .ak-content * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--line) 80%, transparent) transparent;
+  }
+  .ak-scroll::-webkit-scrollbar, .ak-sidepanel::-webkit-scrollbar,
+  .ak-sidebar::-webkit-scrollbar, .ak-lesson::-webkit-scrollbar,
+  .ak-content *::-webkit-scrollbar {
+    display: block;
+    width: 8px;
+    height: 8px;
+  }
+  .ak-scroll::-webkit-scrollbar-thumb, .ak-sidepanel::-webkit-scrollbar-thumb,
+  .ak-sidebar::-webkit-scrollbar-thumb, .ak-lesson::-webkit-scrollbar-thumb,
+  .ak-content *::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--line) 80%, transparent);
+    border-radius: 8px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Buttons + motion system (transform / opacity only)                  */
+/* ------------------------------------------------------------------ */
+
+/* Every button sinks slightly on press, per design handoff. */
 button {
-  transition: transform 100ms ease, background-color 150ms ease, opacity 150ms ease;
+  transition: transform var(--ak-dur-fast) var(--ak-ease-spring),
+    background-color 180ms ease, opacity 180ms ease, box-shadow 180ms ease;
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
-button:active:not(:disabled) { transform: translateY(2px) scale(0.99); }
+button:active:not(:disabled) { transform: translateY(1px) scale(0.975); }
 button:disabled { cursor: not-allowed; }
+
+/* Page / tab entrance. Directional variants slide from the side the
+   tab sits on, so switching feels spatial, not random. */
+@keyframes ak-page-in {
+  from { transform: translateY(12px) scale(0.996); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+.ak-page-in { animation: ak-page-in 380ms var(--ak-ease-soft-spring) backwards; }
+
+@keyframes ak-tab-in-right {
+  from { transform: translateX(26px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+@keyframes ak-tab-in-left {
+  from { transform: translateX(-26px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+.ak-tab-in-right { animation: ak-tab-in-right 360ms var(--ak-ease-soft-spring) backwards; }
+.ak-tab-in-left { animation: ak-tab-in-left 360ms var(--ak-ease-soft-spring) backwards; }
+
+@keyframes ak-side-in {
+  from { transform: translateX(18px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+@keyframes ak-toast-in {
+  from { transform: translateY(18px) scale(0.96); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+
+/* New message bubble: rises with a soft spring settle. */
+@keyframes ak-msg-in {
+  from { transform: translateY(16px) scale(0.96); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+.ak-msg-in {
+  animation: ak-msg-in 420ms var(--ak-ease-soft-spring) backwards;
+  transform-origin: 50% 100%;
+  will-change: transform, opacity;
+}
 
 @keyframes bob {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-4px); }
 }
 
-/* Voice note sent: flower drops onto the jasmine string and settles (600ms). */
+/* Voice note sent: flower drops onto the jasmine string and settles. */
 @keyframes ak-flower-drop {
   0% { transform: translate(-50%, -26px) rotate(-24deg) scale(0.6); opacity: 0; }
   55% { transform: translate(-50%, 16px) rotate(10deg) scale(1.08); opacity: 1; }
@@ -53,13 +452,6 @@ button:disabled { cursor: not-allowed; }
 }
 .ak-flower-drop { animation: ak-flower-drop 600ms ease-out both; pointer-events: none; z-index: 30; }
 
-/* New message slides up and fades in (250ms). */
-@keyframes ak-msg-in {
-  from { transform: translateY(14px); opacity: 0; }
-  to { transform: translateY(0); opacity: 1; }
-}
-.ak-msg-in { animation: ak-msg-in 250ms ease-out both; }
-
 /* Translating: three jasmine buds pulse in turn. */
 @keyframes ak-bud-pulse {
   0%, 100% { transform: scale(0.82); opacity: 0.55; }
@@ -67,47 +459,83 @@ button:disabled { cursor: not-allowed; }
 }
 .ak-bud-pulse { animation: ak-bud-pulse 900ms ease-in-out infinite; transform-origin: 50% 85%; }
 
-/* Correct answer: bud opens (500ms). Word unlocked: bud blooms (700ms). */
+/* Correct answer: bud opens. Word unlocked: bud blooms. */
 @keyframes ak-bloom {
   0% { transform: scale(0.35) rotate(-30deg); opacity: 0.4; }
   60% { transform: scale(1.22) rotate(8deg); opacity: 1; }
   100% { transform: scale(1) rotate(0deg); opacity: 1; }
 }
-.ak-bloom { animation: ak-bloom 500ms ease-out both; transform-origin: 50% 60%; }
-.ak-bloom-slow { animation: ak-bloom 700ms ease-out both; transform-origin: 50% 60%; }
+.ak-bloom { animation: ak-bloom 500ms var(--ak-ease-soft-spring) both; transform-origin: 50% 60%; }
+.ak-bloom-slow { animation: ak-bloom 700ms var(--ak-ease-soft-spring) both; transform-origin: 50% 60%; }
 
-/* Wrong answer: option nudges sideways once (200ms). */
+/* Wrong answer: option nudges sideways once. */
 @keyframes ak-nudge {
   0%, 100% { transform: translateX(0); }
   30% { transform: translateX(-7px); }
   65% { transform: translateX(6px); }
 }
-.ak-nudge { animation: ak-nudge 200ms ease-in-out; }
+.ak-nudge { animation: ak-nudge 220ms var(--ak-ease-in-out); }
 
-/* Chapter switch cross-fade (200ms). */
+/* Chapter switch cross-fade. */
 @keyframes ak-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }
 }
-.ak-fade-in { animation: ak-fade-in 200ms ease-out both; }
+.ak-fade-in { animation: ak-fade-in var(--ak-dur-med) ease-out backwards; }
 
 /* Recording ring follows voice volume (scale set inline from analyser). */
 .ak-rec-ring { transition: transform 120ms ease-out, opacity 120ms ease-out; }
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
-  .ak-msg-in, .ak-fade-in { animation: ak-fade-in 120ms ease-out both !important; }
-  .ak-flower-drop, .ak-bloom, .ak-bloom-slow, .ak-nudge, .ak-bud-pulse { animation: none !important; }
-  button:active:not(:disabled) { transform: none; }
-}
+.ak-wave-bar { transition: opacity 240ms ease, transform 240ms ease; transform-origin: center; }
 
 :focus-visible {
   outline: 2px solid var(--maroon);
   outline-offset: 2px;
 }
 
-::selection { background: var(--maroon); color: #FFF6E3; }
+::selection { background: var(--maroon); color: #ffffff; }
+
+/* Reduced motion: no travel, scale, or spring — a short fade only. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .ak-page-in, .ak-tab-in-left, .ak-tab-in-right,
+  .ak-msg-in, .ak-fade-in, .ak-toast, .ak-sidepanel {
+    animation: ak-fade-in 120ms ease-out both !important;
+  }
+  .ak-flower-drop, .ak-bloom, .ak-bloom-slow,
+  .ak-nudge, .ak-bud-pulse { animation: none !important; }
+  button:active:not(:disabled),
+  .ak-nav-btn[data-active="true"] svg,
+  .ak-bottom-nav-btn[data-active="true"] svg { transform: none; }
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Stress fixes: short viewports (keyboard open / landscape), tiny     */
+/* widths, large text zoom. Composer + mic must always stay visible:   */
+/* decorative/secondary blocks yield first, never the composer.        */
+/* ------------------------------------------------------------------ */
+@media (max-height: 640px) {
+  /* Daily question + AI link collapse away; chat keeps header,
+     messages, bindi row and composer. */
+  .ak-daily-wrap { display: none !important; }
+  .ak-garland, .ak-garland > span, .ak-garland img { height: 26px !important; }
+  .ak-bottom-nav { margin-top: 2px; margin-bottom: calc(4px + var(--ak-safe-bottom)); padding: 3px; }
+  .ak-bottom-nav-btn { min-height: 46px; padding-block: 2px; }
+  .ak-bidi-row { height: 20px; }
+}
+@media (max-height: 480px) {
+  /* Landscape phone: one-line header, no subtitle, smaller avatar. */
+  .ak-chat-header { padding-top: 2px; padding-bottom: 0; }
+  .ak-chat-header .ak-header-avatar { display: none; }
+  .ak-garland, .ak-garland > span, .ak-garland img { height: 18px !important; }
+  .ak-bidi-row { display: none; }
+}
+@media (max-width: 380px) {
+  /* 320px phones: avatar yields so name + search + menu never overlap. */
+  .ak-chat-header .ak-header-avatar { display: none; }
+}

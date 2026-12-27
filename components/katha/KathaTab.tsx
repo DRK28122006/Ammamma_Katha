@@ -1,36 +1,98 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { Play, Pause, LockKey, BookOpen, Check } from "@phosphor-icons/react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Play, Pause, LockKey, LockKeyOpen, BookOpen, CheckCircle } from "@phosphor-icons/react";
 import type { Chapter, Message } from "../../lib/persistence";
-import { BorderBand, CartoonAvatar } from "../design/Identity";
+import { BorderBand, CartoonAvatar, JasmineFlower } from "../design/Identity";
 import { getAudio, playBlob, speakText, pausePlayback, resumePlayback, stopPlayback, base64ToBlob, putAudio } from "../../lib/audio";
 import { apiSpeak } from "../../lib/api";
+import { MemoryGarland, ProgressGarland, FlowerBead, KathaStyles, type GarlandItem } from "./MemoryGarland";
 
-// Actual stories: seeded chapters are real chat notes; new chapters assemble
-// from threads with >=3 notes using their real transcripts/translations.
+// Stories = memory build-up. Each voice note is a flower; flowers string
+// together in spoken order into a garland, and a garland of 3+ notes from
+// one thread becomes a chapter. Real chapters come only from real notes:
+// seeded content is shown as at most ONE story, clearly labelled sample.
 // Player plays entries in sequence (real recording if present, else Bulbul
 // app voice when live, else labelled speechSynthesis demo app voice).
-export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAskAmmamma, onAppVoiceReady }: {
+// Sharing is Ammamma's decision (అవును / వద్దు in her view); here that state
+// is shown, never decided by the grandchild.
+
+const CHAPTER_GOAL = 3;
+
+export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAskAmmamma, onAppVoiceReady, onOpenChat }: {
   chapters: Chapter[];
   messages: Message[];
   threadsReady: { thread: string; count: number }[];
   onMakeChapter: (thread: string) => void;
   onAskAmmamma: (chapter: Chapter) => void;
   onAppVoiceReady: (msgId: string, audioId: string) => void;
+  /** Optional: lets the "next chapter forming" card send the user to Chat. */
+  onOpenChat?: () => void;
 }) {
-  const [openId, setOpenId] = useState<string>(chapters[0]?.id ?? "");
+  const [openId, setOpenId] = useState<string>("");
   const [playingIdx, setPlayingIdx] = useState<number | null>(null);
   const [wordOpen, setWordOpen] = useState<Message | null>(null);
   const [paused, setPaused] = useState(false);
+  const [unlockedId, setUnlockedId] = useState<string | null>(null);
   const runRef = useRef(0);
+  const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
 
-  const chapter = chapters.find((c) => c.id === openId) ?? chapters[0];
+  // At most one seeded story, labelled sample; real chapters first.
+  const realChapters = chapters.filter((c) => !c.seeded && !c.isSample);
+  const sampleChapter = chapters.find((c) => c.seeded || c.isSample) ?? null;
+  const displayed = sampleChapter ? [...realChapters, sampleChapter] : realChapters;
+  const chapter = displayed.find((c) => c.id === openId) ?? displayed[0];
+  const isSample = !!(chapter?.seeded || chapter?.isSample);
   const entries = chapter
     ? chapter.msgIds.map((id) => messages.find((m) => m.id === id)).filter(Boolean) as Message[]
     : [];
 
+  // Notes not yet strung into any chapter, grouped by thread: these are the
+  // flowers of the next chapter forming. Threads already ready (>= goal)
+  // come from the threadsReady prop and get the Make-chapter action.
+  const forming = useMemo(() => {
+    const captured = new Set(chapters.flatMap((c) => c.msgIds));
+    const readyThreads = new Set(threadsReady.map((t) => t.thread));
+    const byThread = new Map<string, number>();
+    messages
+      .filter((m) => m.kind === "voice" && !captured.has(m.id) && !readyThreads.has(m.thread))
+      .forEach((m) => byThread.set(m.thread, (byThread.get(m.thread) ?? 0) + 1));
+    return [...byThread.entries()]
+      .map(([thread, count]) => ({ thread, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 3);
+  }, [chapters, messages, threadsReady]);
+
+  // A genuinely new real chapter appearing = unlock moment: open it and
+  // celebrate. The first render never counts as an unlock.
+  const knownIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const ids = new Set(chapters.map((c) => c.id));
+    if (knownIdsRef.current === null) { knownIdsRef.current = ids; return; }
+    const fresh = chapters.find((c) => !c.seeded && !c.isSample && !knownIdsRef.current!.has(c.id));
+    knownIdsRef.current = ids;
+    if (fresh) {
+      runRef.current++;
+      stopPlayback();
+      setPlayingIdx(null);
+      setPaused(false);
+      setOpenId(fresh.id);
+      setUnlockedId(fresh.id);
+      setTimeout(() => setUnlockedId((u) => (u === fresh.id ? null : u)), 6000);
+    }
+  }, [chapters]);
+
   useEffect(() => () => { runRef.current++; stopPlayback(); }, []);
+
+  // Keep the playing note in view as the sequence moves down the string.
+  useEffect(() => {
+    if (playingIdx === null) return;
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    cardRefs.current[playingIdx]?.scrollIntoView({
+      behavior: reduced ? "auto" : "smooth",
+      block: "nearest",
+    });
+  }, [playingIdx]);
 
   async function playEntry(msg: Message): Promise<void> {
     if (msg.audioId) {
@@ -84,138 +146,346 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
     setPaused(false);
   }
 
+  function playFrom(i: number) {
+    stopChapter();
+    void playChapter(i);
+  }
+
+  const wordTags = useMemo(() => {
+    const seen = new Set<string>();
+    return entries.filter((m) => {
+      if (!m.lesson) return false;
+      const k = `${m.lesson.word}=${m.lesson.meaning}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    // entries identity changes each render; key on the chapter + its notes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chapter?.id, entries.map((m) => m.id).join(",")]);
+
+  const nextChapterSection = (
+    <section aria-label="Next chapter forming" className="border-t-2 border-line pt-[26px] flex flex-col gap-4">
+      <div>
+        <h3 className="font-extrabold text-[22px] leading-[1.42] text-maroon">Next chapter forming</h3>
+        <p className="text-muted text-[16px] font-medium leading-[1.42] mt-1">
+          Every voice note is a flower on the string. {CHAPTER_GOAL} notes in one thread
+          string together into a new chapter — from your real words, nothing invented.
+        </p>
+      </div>
+
+      {threadsReady.map((t) => (
+        <div key={t.thread} className="bg-white rounded-[22px] px-[18px] py-5 flex flex-col gap-2">
+          <ProgressGarland count={t.count} goal={CHAPTER_GOAL} thread={t.thread} />
+          <p className="text-center font-extrabold text-[18px] leading-[1.42] text-forest">
+            {Math.min(t.count, CHAPTER_GOAL)} of {CHAPTER_GOAL} notes — ready
+          </p>
+          <p className="text-center text-muted text-[14px] font-medium leading-[1.42]">
+            “{t.thread}” has {t.count} voice notes. String them into a chapter?
+          </p>
+          <button onClick={() => onMakeChapter(t.thread)}
+            className="mt-2 w-full bg-forest text-white font-bold text-[18px] leading-[1.28] rounded-[18px] px-4 py-[14px] min-h-[56px] inline-flex items-center justify-center gap-2">
+            <LockKeyOpen size={20} weight="fill" /> MAKE CHAPTER
+          </button>
+        </div>
+      ))}
+
+      {forming.map((t) => (
+        <div key={t.thread} className="bg-white rounded-[22px] px-[18px] py-5 flex flex-col gap-2">
+          <ProgressGarland count={t.count} goal={CHAPTER_GOAL} thread={t.thread} />
+          <p className="text-center font-extrabold text-[18px] leading-[1.42] text-maroon">
+            {Math.min(t.count, CHAPTER_GOAL)} of {CHAPTER_GOAL} notes to next chapter
+          </p>
+          <p className="text-center text-muted text-[14px] font-medium leading-[1.42]">
+            {Math.max(CHAPTER_GOAL - t.count, 0)} more voice {CHAPTER_GOAL - t.count === 1 ? "note" : "notes"} in
+            “{t.thread}” and the buds open into a chapter.
+          </p>
+          {onOpenChat && (
+            <button onClick={onOpenChat}
+              className="mt-2 w-full bg-white text-forest font-bold text-[16px] rounded-[18px] px-4 py-[12px] min-h-[52px] border-2 border-forest">
+              Send a voice note
+            </button>
+          )}
+        </div>
+      ))}
+
+      {threadsReady.length === 0 && forming.length === 0 && (
+        <div className="bg-white rounded-[22px] px-[18px] py-5 flex flex-col gap-2">
+          <ProgressGarland count={0} goal={CHAPTER_GOAL} />
+          <p className="text-center font-extrabold text-[18px] leading-[1.42] text-maroon">
+            0 of {CHAPTER_GOAL} notes to next chapter
+          </p>
+          <p className="text-center text-muted text-[14px] font-medium leading-[1.42]">
+            Talk in Chat — each voice note adds a flower here until a chapter forms.
+          </p>
+          {onOpenChat && (
+            <button onClick={onOpenChat}
+              className="mt-2 w-full bg-white text-forest font-bold text-[16px] rounded-[18px] px-4 py-[12px] min-h-[52px] border-2 border-forest">
+              Send a voice note
+            </button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+
   if (!chapter) {
     return (
       <div className="w-full">
+        <KathaStyles />
         <BorderBand compact />
-        <div className="px-6 py-10 max-w-2xl mx-auto text-center">
-        <BookOpen size={44} weight="fill" color="#B9A58C" className="mx-auto" />
-        <p className="text-muted text-[16px] leading-relaxed mt-4">
-          No chapters yet. Talk more — chapters grow from your chats.
-        </p>
+        <div className="px-5 py-8 max-w-[430px] mx-auto w-full flex flex-col gap-5">
+          <div className="text-center flex flex-col gap-3">
+            <BookOpen size={44} weight="fill" color="#14523b" className="mx-auto" />
+            <h2 className="text-[24px] font-extrabold leading-[1.42] text-maroon">Your first chapter is forming</h2>
+            <p className="text-muted text-[16px] font-medium leading-[1.42]">
+              No chapters yet. Chapters grow from your chats — voice note by voice note.
+            </p>
+          </div>
+          {nextChapterSection}
         </div>
       </div>
     );
   }
 
   const totalSec = entries.reduce((s, m) => s + m.durationSec, 0);
+  const realVoiceCount = entries.filter((m) => m.audioId).length;
+  const garlandItems: GarlandItem[] = entries.map((m, i) => ({
+    key: m.id,
+    kind: m.sender,
+    active: playingIdx === i && !paused,
+    done: playingIdx !== null && i < playingIdx,
+    label: `Play from note ${i + 1}, ${m.sender === "ammamma" ? "Ammamma" : "you"}, ${m.durationSec} seconds`,
+  }));
+
   return (
     <div className="w-full">
+      <KathaStyles />
       <BorderBand compact />
-      <div className="max-w-2xl mx-auto w-full">
-      <div className="px-6 pt-6 flex items-end justify-center gap-5">
-        <CartoonAvatar role="ammamma" size={112} talking={playingIdx !== null && !paused} smile />
-        <CartoonAvatar role="grandchild" size={92} smile />
+      <div className="max-w-[430px] mx-auto w-full">
+      <div className="px-5 pt-2 flex items-center justify-center gap-4">
+        <CartoonAvatar role="ammamma" size={130} talking={playingIdx !== null && !paused} smile />
+        <CartoonAvatar role="grandchild" size={100} smile />
       </div>
-      <div key={chapter.id} className="ak-fade-in px-6 py-6">
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {chapters.map((c, i) => (
+      <div key={chapter.id} className="ak-fade-in px-5 pt-5 pb-8 flex flex-col gap-5">
+        <div className="flex gap-2 flex-wrap">
+          {displayed.map((c) => (
             <button key={c.id} onClick={() => { stopChapter(); setOpenId(c.id); }}
-              className={`px-4 min-h-[44px] rounded-full text-[13px] font-bold border-[1.5px] whitespace-nowrap ${
-                c.id === chapter.id ? "bg-forest border-forest text-paper" : "bg-surface border-line text-muted"}`}>
-              Chapter {i + 1} · {c.title}
+              aria-current={c.id === chapter.id ? "true" : undefined}
+              className={`px-[14px] py-2 min-h-[44px] rounded-[24px] text-[14px] font-bold leading-[1.28] whitespace-nowrap ${
+                c.id === chapter.id ? "bg-forest text-white" : "bg-white text-ink"}`}>
+              {(c.seeded || c.isSample) ? `Sample story · ${c.title}` : `Chapter ${realChapters.indexOf(c) + 1} · ${c.title}`}
             </button>
           ))}
         </div>
-        <span className="inline-block px-3 py-1 rounded-full bg-[#FBE3C2] text-maroon text-[12px] font-bold mt-4">
-          {chapter.thread.toUpperCase()}
-        </span>
-        <h2 className="text-[32px] font-bold mt-3 leading-tight">
-          {chapter.title} <span lang="te" className="text-maroon text-[24px]">· {chapter.titleTelugu}</span>
-        </h2>
-        <p className="text-muted text-[16px] leading-relaxed mt-2">
-          {entries.length} voice notes · about {totalSec}s · told in Ammamma&apos;s words,
-          translated for you. Seeded notes play in labelled app voice until real recordings replace them.
-        </p>
 
-        <div className="flex flex-col gap-3 mt-6">
-          {entries.map((m, i) => (
-            <div key={m.id} role="button" tabIndex={0}
-              onClick={() => { stopChapter(); void playChapter(i); }}
-              onKeyDown={(e) => { if (e.key === "Enter") { stopChapter(); void playChapter(i); } }}
-              className={`cursor-pointer text-left rounded-[18px] border-[1.5px] px-4 py-3.5 transition-colors ${
-                playingIdx === i ? "bg-[#FBEFD2] border-[#E9C98A]" : "bg-surface border-line"}`}>
-              <span className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                m.sender === "ammamma" ? "bg-[#FBE3C2] text-maroon" : "bg-[#DFF2E4] text-teal"}`}>
-                {m.sender === "ammamma" ? "Ammamma" : "You"} · 0:{String(m.durationSec).padStart(2, "0")}
-                {m.audioId ? " · real voice" : " · app voice"}
+        {unlockedId === chapter.id && !isSample && (
+          <div role="status" className="akk-unlock relative overflow-hidden bg-palegreen rounded-[22px] px-[18px] py-5 text-center">
+            {[8, 26, 48, 68, 86].map((left, i) => (
+              <span key={left} className="akk-petal" style={{ left: `${left}%`, animationDelay: `${i * 180}ms` }} aria-hidden>
+                <JasmineFlower size={20} />
               </span>
-              <span lang={m.language === "telugu" ? "te" : "en"} className="block font-semibold text-[16.5px] leading-relaxed mt-1.5">
-                {m.transcript}
-              </span>
-              <span lang={m.language === "telugu" ? "en" : "te"} className="block text-muted text-[14.5px] leading-relaxed">
-                {m.translation}
-              </span>
-              {m.lesson && (
-                <button onClick={(e) => { e.stopPropagation(); setWordOpen(m); }}
-                  aria-label={`Open word ${m.lesson.word} with audio`}
-                  className="inline-flex items-center gap-1.5 mt-2 text-[13px] font-bold text-forest bg-[#E2F0EC] rounded-full px-3.5 min-h-[44px]">
-                  <Play size={13} weight="fill" /> {m.lesson.word} = {m.lesson.meaning}
+            ))}
+            <span className="akk-lock-open text-forest"><LockKeyOpen size={34} weight="fill" /></span>
+            <p className="font-extrabold text-[22px] leading-[1.42] text-forest mt-1">New chapter unlocked</p>
+            <p className="text-ink text-[16px] font-medium leading-[1.42]">
+              Your {entries.length} voice notes strung together into “{chapter.title}”.
+            </p>
+          </div>
+        )}
+
+        <div className="flex flex-col gap-2">
+          <span className={`self-start text-[12px] font-extrabold tracking-wide rounded-[24px] px-[12px] py-1.5 ${
+            isSample ? "bg-peach text-gold" : "bg-palegreen text-forest"}`}>
+            {isSample ? "SAMPLE STORY" : "FROM YOUR VOICE NOTES"}
+          </span>
+          <h2 className="text-[28px] font-extrabold leading-[1.42] text-maroon">
+            {chapter.title} <span lang="te">· {chapter.titleTelugu}</span>
+          </h2>
+          <p className="text-ink text-[16px] font-medium leading-[1.42]">
+            {isSample
+              ? "Sample story — labelled app voice. Your real chapters form from your own voice notes."
+              : `${entries.length} voice notes from “${chapter.thread}”, strung into one chapter in the order they were spoken. Told in Ammamma's words, translated for you.`}
+            {" "}About {totalSec}s
+            {realVoiceCount > 0
+              ? ` · ${realVoiceCount} in real voice${realVoiceCount < entries.length ? ", the rest in labelled app voice" : ""}.`
+              : " · app voice until real recordings replace it."}
+          </p>
+        </div>
+
+        {/* The garland: one flower per note, in spoken order. Tap to play from there. */}
+        <div className="bg-white rounded-[22px] px-3 pt-4 pb-3">
+          <MemoryGarland items={garlandItems} onPick={playFrom} animateKey={chapter.id}
+            ariaLabel={`${entries.length} voice notes strung into the chapter ${chapter.title}. Tap a flower to play from that note.`} />
+          <p className="text-center text-muted text-[13px] font-semibold leading-[1.42] px-2" aria-live="polite">
+            {playingIdx !== null
+              ? `${paused ? "Paused at" : "Playing"} note ${playingIdx + 1} of ${entries.length} — ${entries[playingIdx]?.sender === "ammamma" ? "Ammamma" : "you"}`
+              : "White flower = Ammamma · turmeric flower = you · tap a flower to hear from there"}
+          </p>
+        </div>
+
+        {wordTags.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <h3 className="text-[14px] font-extrabold tracking-wide text-muted">WORDS IN THIS CHAPTER</h3>
+            <div className="flex flex-wrap gap-2">
+              {wordTags.map((m) => (
+                <button key={m.id} onClick={() => setWordOpen(m)}
+                  aria-label={`Open word ${m.lesson!.word} with audio`}
+                  className="inline-flex items-center gap-1.5 text-[14px] font-bold leading-[1.28] text-ink bg-palegreen rounded-[24px] px-[14px] py-2 min-h-[44px]">
+                  <JasmineFlower size={16} />
+                  <span lang={m.lesson!.learnLang === "telugu" ? "te" : "en"}>{m.lesson!.word}</span>
+                  = {m.lesson!.meaning}
                 </button>
-              )}
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Notes on their string, top to bottom, in playback order. */}
+        <div className="relative flex flex-col gap-[26px]">
+          <span aria-hidden className="absolute left-[17px] top-6 bottom-6 w-[2px] rounded-full bg-line" />
+          {entries.map((m, i) => (
+            <div key={m.id} className="relative flex gap-2 items-start">
+              <span className="relative z-10 w-[36px] shrink-0 flex justify-center pt-4 bg-transparent">
+                <FlowerBead kind={m.sender} active={playingIdx === i && !paused}
+                  done={playingIdx !== null && i <= playingIdx} />
+              </span>
+              <div ref={(el) => { cardRefs.current[i] = el; }}
+                role="button" tabIndex={0}
+                aria-label={`Play chapter from note ${i + 1}`}
+                onClick={() => playFrom(i)}
+                onKeyDown={(e) => { if (e.key === "Enter") playFrom(i); }}
+                className={`cursor-pointer flex-1 min-w-0 text-left rounded-[22px] px-[18px] py-5 flex flex-col gap-4 transition-colors duration-300 ${
+                  playingIdx === i ? "bg-peach" : "bg-white"}`}>
+                <span className={`text-[14px] font-bold leading-[1.42] ${
+                  m.sender === "ammamma" ? "text-maroon" : "text-indigo"}`}>
+                  Note {i + 1} · {m.sender === "ammamma" ? "Ammamma" : "You"} · 0:{String(m.durationSec).padStart(2, "0")}
+                  {m.audioId ? " · real voice" : " · app voice"}
+                </span>
+                <span className="block rounded-[16px] bg-paper px-[18px] py-4">
+                  <span className="block text-[14px] font-bold leading-[1.42] text-maroon mb-3">{m.audioId ? "Real voice" : "App voice"}</span>
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className="w-12 h-12 rounded-full bg-maroon text-white flex items-center justify-center shrink-0">
+                      {playingIdx === i && !paused ? <Pause size={20} weight="fill" /> : <Play size={20} weight="fill" />}
+                    </span>
+                    <span className="inline-flex items-center gap-[2px] flex-1 min-w-0 overflow-hidden" aria-hidden>
+                      {[10,18,26,14,30,20,12,28,17,11,23,30,16,26,12,21,15,29,19,11,24,16,27,14,22,12,28,18,10,25,15,29,13,20,11,24].map((h, bi) => (
+                        <span key={bi} style={{ height: h }} className="w-[2.5px] rounded-full bg-maroon inline-block shrink-0" />
+                      ))}
+                    </span>
+                    <span className="text-[14px] font-medium shrink-0">0:{String(m.durationSec).padStart(2, "0")}</span>
+                    <span className="text-[14px] font-bold leading-[1.28] bg-peach rounded-[24px] px-[14px] py-2 min-h-[44px] min-w-[52px] flex items-center justify-center shrink-0">1x</span>
+                  </span>
+                </span>
+                <span lang={m.language === "telugu" ? "te" : "en"} className="block font-bold text-[18px] leading-[1.42]">
+                  {m.transcript}
+                </span>
+                <span lang={m.language === "telugu" ? "en" : "te"} className="block text-ink font-medium text-[16px] leading-[1.42]">
+                  {m.translation}
+                </span>
+                {m.lesson && (
+                  <button onClick={(e) => { e.stopPropagation(); setWordOpen(m); }}
+                    aria-label={`Open word ${m.lesson.word} with audio`}
+                    className="inline-flex items-center self-start gap-1.5 text-[14px] font-bold leading-[1.28] text-ink bg-palegreen rounded-[24px] px-[14px] py-2 min-h-[44px]">
+                    {m.lesson.word} = {m.lesson.meaning}
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>
 
         <button onClick={togglePlay}
-          className="mt-7 w-full bg-forest text-paper font-bold text-[17px] rounded-2xl py-4 min-h-[56px] shadow-[0_4px_0_#083D27] inline-flex items-center justify-center gap-2">
+          className="w-full bg-forest text-white font-bold text-[18px] leading-[1.28] rounded-[18px] px-4 py-[14px] min-h-[56px] inline-flex items-center justify-center gap-2">
           {playingIdx !== null && !paused ? <Pause size={20} weight="fill" /> : <Play size={20} weight="fill" />}
           {playingIdx === null ? "PLAY CHAPTER" : paused ? "RESUME CHAPTER" : "PAUSE CHAPTER"}
         </button>
         {playingIdx !== null && (
           <button onClick={stopChapter}
-            className="mt-3 w-full bg-paper text-teal font-bold text-[15px] rounded-2xl py-3 border-2 border-line shadow-[0_4px_0_#EAD9BE]">
+            className="w-full bg-white text-forest font-bold text-[18px] rounded-[18px] px-4 py-[14px] min-h-[56px] border-2 border-forest">
             STOP
           </button>
         )}
 
-        {chapter.status === "approved" ? (
-          <p className="text-center text-forest font-bold text-[15px] mt-5 inline-flex items-center gap-1.5 w-full justify-center">
-            <Check size={17} weight="bold" /> Shared with Ammamma’s approval.
+        {/* Elder approval: Ammamma decides అవును / వద్దు in her view. */}
+        {isSample ? (
+          <p className="text-center text-muted text-[14px] font-medium leading-[1.42] inline-flex items-center gap-1.5 w-full justify-center px-2">
+            <LockKey size={15} weight="fill" className="shrink-0" />
+            Sample story — real chapters stay private until Ammamma approves sharing.
           </p>
         ) : (
-          <>
-            <button onClick={() => onAskAmmamma(chapter)}
-              className="mt-3 w-full bg-paper text-teal font-bold text-[16px] rounded-2xl py-3.5 border-2 border-line shadow-[0_4px_0_#EAD9BE]">
-              ASK AMMAMMA TO SHARE
-            </button>
-            <p className="text-center text-muted text-[14px] mt-4 inline-flex items-center gap-1.5 w-full justify-center">
-              <LockKey size={15} weight="fill" />
-              {chapter.status === "pending"
-                ? "Waiting for Ammamma's approval in her chat."
-                : "Private to your pair until Ammamma approves."}
-            </p>
-          </>
+          <section aria-label="Ammamma's approval" className="bg-white rounded-[22px] px-[18px] py-5 flex flex-col gap-4">
+            <div className="flex items-center gap-3">
+              <CartoonAvatar role="ammamma" size={52} smile />
+              <div className="min-w-0">
+                <h3 className="font-extrabold text-[18px] leading-[1.42] text-maroon">Ammamma decides</h3>
+                <p className="text-muted text-[14px] font-medium leading-[1.42]">
+                  {chapter.status === "approved"
+                    ? "She said yes — this story may be shared."
+                    : chapter.status === "pending"
+                      ? "Waiting for her choice in her view."
+                      : "Private to your pair until she says yes."}
+                </p>
+              </div>
+            </div>
+            <div className="flex gap-3">
+              <span lang="te" className={`flex-1 min-h-[56px] rounded-[18px] px-3 py-3 text-center font-extrabold text-[18px] leading-[1.42] border-2 transition-colors duration-300 ${
+                chapter.status === "approved"
+                  ? "bg-forest text-white border-forest"
+                  : chapter.status === "pending"
+                    ? "akk-waiting bg-palegreen text-forest border-forest"
+                    : "bg-paper text-muted border-line"}`}>
+                అవును
+                <span className="block text-[12px] font-bold tracking-wide">YES, SHARE</span>
+              </span>
+              <span lang="te" className={`flex-1 min-h-[56px] rounded-[18px] px-3 py-3 text-center font-extrabold text-[18px] leading-[1.42] border-2 transition-colors duration-300 ${
+                chapter.status === "pending"
+                  ? "akk-waiting bg-peach text-maroon border-maroon"
+                  : "bg-paper text-muted border-line opacity-70"}`}>
+                వద్దు
+                <span className="block text-[12px] font-bold tracking-wide">NO, KEEP PRIVATE</span>
+              </span>
+            </div>
+            {chapter.status === "approved" ? (
+              <p className="text-center text-forest font-bold text-[16px] leading-[1.42] inline-flex items-center gap-1.5 w-full justify-center">
+                <CheckCircle size={19} weight="fill" /> Shared with Ammamma’s approval
+              </p>
+            ) : chapter.status === "pending" ? (
+              <p className="text-center text-muted text-[14px] font-medium leading-[1.42] inline-flex items-center gap-1.5 w-full justify-center">
+                <LockKey size={15} weight="fill" className="shrink-0" />
+                Waiting for Ammamma — <span lang="te">అవును</span> shares it, <span lang="te">వద్దు</span> keeps it between you two.
+              </p>
+            ) : (
+              <>
+                <button onClick={() => onAskAmmamma(chapter)}
+                  className="w-full bg-white text-forest font-bold text-[18px] rounded-[18px] px-4 py-[14px] min-h-[56px] border-2 border-forest">
+                  ASK AMMAMMA TO SHARE
+                </button>
+                <p className="text-center text-muted text-[14px] font-medium leading-[1.42] inline-flex items-center gap-1.5 w-full justify-center">
+                  <LockKey size={15} weight="fill" className="shrink-0" />
+                  Only Ammamma can share this story.
+                </p>
+              </>
+            )}
+          </section>
         )}
 
-        {threadsReady.length > 0 && (
-          <div className="mt-8 border-t-2 border-line pt-5">
-            <h3 className="font-bold text-[18px] text-maroon">Grow a new chapter</h3>
-            <p className="text-muted text-[14.5px] mt-1">Threads with 3+ voice notes can become chapters from their real words.</p>
-            {threadsReady.map((t) => (
-              <button key={t.thread} onClick={() => onMakeChapter(t.thread)}
-                className="mt-3 w-full bg-surface border-[1.5px] border-line rounded-2xl px-4 py-3.5 text-left font-semibold inline-flex justify-between items-center">
-                <span>{t.thread} · {t.count} notes</span>
-                <span className="text-teal font-bold">Make chapter</span>
-              </button>
-            ))}
-          </div>
-        )}
+        {nextChapterSection}
       </div>
       </div>
       {wordOpen?.lesson && (
-        <div className="fixed inset-0 bg-ink/40 z-40 flex items-end sm:items-center justify-center p-4" role="dialog" aria-label="Word">
-          <div className="bg-surface rounded-[22px] border-2 border-line max-w-sm w-full p-6 text-center ak-fade-in">
-            <div className="flex justify-center"><CartoonAvatar role="ammamma" size={72} smile /></div>
-            <div lang={wordOpen.lesson.learnLang === "telugu" ? "te" : "en"} className="text-[38px] font-bold text-maroon mt-2">{wordOpen.lesson.word}</div>
-            <p className="text-muted text-[16px]">{wordOpen.lesson.transliteration ? `${wordOpen.lesson.transliteration} · ` : ""}{wordOpen.lesson.word} = {wordOpen.lesson.meaning}</p>
-            <p className="text-[12px] font-bold text-indigo mt-1">App voice</p>
+        <div className="fixed inset-0 bg-ink/40 z-40 flex items-end sm:items-center justify-center p-5" role="dialog" aria-label="Word">
+          <div className="bg-white rounded-[28px] max-w-sm w-full px-5 py-5 text-center ak-fade-in flex flex-col gap-4">
+            <div className="flex justify-center"><CartoonAvatar role="ammamma" size={96} smile /></div>
+            <div lang={wordOpen.lesson.learnLang === "telugu" ? "te" : "en"} className="text-[48px] font-extrabold leading-[1.42] text-maroon">{wordOpen.lesson.word}</div>
+            <p className="text-ink font-medium text-[16px] leading-[1.42]">{wordOpen.lesson.transliteration ? `${wordOpen.lesson.transliteration} · ` : ""}{wordOpen.lesson.word} = {wordOpen.lesson.meaning}</p>
+            <p className="text-[14px] font-bold text-indigo">App voice</p>
             <button onClick={() => void playEntry(wordOpen)}
-              className="mt-4 w-full bg-forest text-paper font-bold rounded-2xl py-3.5 min-h-[52px] shadow-[0_4px_0_#083D27] inline-flex items-center justify-center gap-2">
+              className="w-full bg-forest text-white font-bold text-[18px] rounded-[18px] px-4 py-[14px] min-h-[56px] inline-flex items-center justify-center gap-2">
               <Play size={19} weight="fill" /> HEAR THE WORD
             </button>
             <button onClick={() => setWordOpen(null)}
-              className="mt-2.5 w-full bg-paper text-teal font-bold rounded-2xl py-3 min-h-[48px] border-2 border-line">
+              className="w-full bg-white text-forest font-bold text-[18px] rounded-[18px] px-4 py-[14px] min-h-[56px] border-2 border-forest">
               Close
             </button>
           </div>

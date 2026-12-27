@@ -1,87 +1,212 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowsCounterClockwise } from "@phosphor-icons/react";
 
 /**
- * Original identity art for Ammamma Katha (27 Dec design handoff):
- * maroon/gold saree temple border + jasmine string band, cartoon avatars
- * (Ammamma: grey bun, glasses, maroon saree; grandchild: blue), and
- * jasmine flower / bud shapes for the word path. All inline SVG/CSS.
+ * Real Figma assets (public/figma/): saree border + jasmine garland band,
+ * Ammamma / grandson cartoon avatars, open jasmine flower and bud.
  */
 
 export function JasmineFlower({ size = 22, open = true, className = "" }: {
   size?: number; open?: boolean; className?: string;
 }) {
   if (!open) return <JasmineBud size={size} className={className} />;
-  const petals = [0, 72, 144, 216, 288];
   return (
-    <svg width={size} height={size} viewBox="0 0 40 40" className={className} aria-hidden>
-      {petals.map((deg) => (
-        <ellipse key={deg} cx="20" cy="10.5" rx="6.4" ry="9.5" fill="#FFFDF6"
-          stroke="#E3D3AE" strokeWidth="1.4"
-          transform={`rotate(${deg} 20 20)`} />
-      ))}
-      <circle cx="20" cy="20" r="4.6" fill="#E9A13B" />
-    </svg>
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src="/figma/flower-open.svg" alt="" aria-hidden width={size} height={size}
+      className={`shrink-0 select-none ${className}`} draggable={false} />
   );
 }
 
 export function JasmineBud({ size = 22, className = "" }: { size?: number; className?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 40 40" className={className} aria-hidden>
-      <path d="M20 4 C27 12 29 20 26.5 28 C24.8 33.5 15.2 33.5 13.5 28 C11 20 13 12 20 4 Z"
-        fill="#DCE8D2" stroke="#7FA36B" strokeWidth="1.6" />
-      <path d="M20 8 C23.5 15 24 22 22.5 29" fill="none" stroke="#7FA36B" strokeWidth="1.4" />
-      <path d="M13.5 29 C16 33 24 33 26.5 29 L24 35 L16 35 Z" fill="#4E7A3E" />
-    </svg>
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src="/figma/flower-bud.svg" alt="" aria-hidden width={size} height={size}
+      className={`shrink-0 select-none ${className}`} draggable={false} />
   );
 }
 
-/**
- * Saree temple border (maroon band, gold temple triangles) with a jasmine
- * string hanging below it. `dropKey` changing animates one flower dropping
- * onto the string (voice note sent, 600ms).
- */
+/* ------------------------------------------------------------------ */
+/* Interactive garland                                                 */
+/*                                                                     */
+/* The real garland.svg strip is sliced into vertical segments, each   */
+/* a pendulum hung from the top edge, spring-coupled to its            */
+/* neighbours so a touch sends a wave along the strand instead of      */
+/* moving it as one rigid bar. Pointer velocity (hover, touch or       */
+/* drag) injects angular impulse with a gaussian falloff around the    */
+/* pointer; dragging pulls the nearby segments with the finger and     */
+/* releasing flings them. Transform-only writes straight to the DOM    */
+/* nodes from one rAF loop that stops once the strand settles, so it   */
+/* costs nothing at rest and holds 60fps while swinging.               */
+/* ------------------------------------------------------------------ */
+
+const SEGMENTS = 9;
+const STIFFNESS = 95;   // pendulum restoring accel per radian (~1.55 Hz)
+const DAMPING = 2.9;   // light damping: several visible swings, then rest
+const COUPLING = 55;    // neighbour spring: wave travel along the strand
+const MAX_ANGLE = 0.3;  // radians, hard clamp so it never looks broken
+
 export function BorderBand({ dropKey = 0, compact = false }: { dropKey?: number; compact?: boolean }) {
-  const temples = Array.from({ length: 28 }, (_, i) => i);
-  const jasmine = Array.from({ length: 18 }, (_, i) => i);
+  void compact;
+  const segRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const angle = useRef<number[]>(Array(SEGMENTS).fill(0));
+  const vel = useRef<number[]>(Array(SEGMENTS).fill(0));
+  const raf = useRef<number>(0);
+  const lastT = useRef<number>(0);
+  const pointer = useRef<{ id: number; x: number; y: number; t: number; down: boolean } | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  const reducedMotion = () =>
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const apply = useCallback(() => {
+    for (let i = 0; i < SEGMENTS; i++) {
+      const el = segRefs.current[i];
+      if (!el) continue;
+      const a = angle.current[i];
+      if (a === 0) { el.style.transform = ""; continue; }
+      const deg = (a * 180) / Math.PI;
+      const sag = Math.abs(a) * 7; // strand dips a little as it swings out
+      el.style.transform = `translateY(${sag.toFixed(2)}px) rotate(${deg.toFixed(3)}deg) skewX(${(deg * 0.32).toFixed(3)}deg)`;
+    }
+  }, []);
+
+  const step = useCallback((t: number) => {
+    const dt = Math.min(0.033, Math.max(0.001, (t - lastT.current) / 1000 || 0.016));
+    lastT.current = t;
+    const a = angle.current, v = vel.current;
+    // Two substeps keep the stiff neighbour spring stable at 60fps.
+    for (let s = 0; s < 2; s++) {
+      const h = dt / 2;
+      const acc = new Array<number>(SEGMENTS);
+      for (let i = 0; i < SEGMENTS; i++) {
+        const left = i > 0 ? a[i - 1] : a[i];
+        const right = i < SEGMENTS - 1 ? a[i + 1] : a[i];
+        acc[i] = -STIFFNESS * a[i] - DAMPING * v[i] + COUPLING * ((left + right) / 2 - a[i]);
+      }
+      for (let i = 0; i < SEGMENTS; i++) {
+        v[i] += acc[i] * h;
+        a[i] = Math.max(-MAX_ANGLE, Math.min(MAX_ANGLE, a[i] + v[i] * h));
+      }
+    }
+    apply();
+    const energy = Math.max(...a.map((x, i) => Math.abs(x) + Math.abs(v[i]) * 0.12));
+    if (energy > 0.006 || pointer.current?.down) {
+      raf.current = requestAnimationFrame(step);
+    } else {
+      raf.current = 0;
+      angle.current.fill(0);
+      vel.current.fill(0);
+      apply();
+    }
+  }, [apply]);
+
+  const startLoop = useCallback(() => {
+    if (!raf.current) {
+      lastT.current = performance.now();
+      raf.current = requestAnimationFrame(step);
+    }
+  }, [step]);
+
+  useEffect(() => () => { if (raf.current) cancelAnimationFrame(raf.current); }, []);
+
+  /** Angular impulse around pointer x, gaussian falloff along the strand. */
+  const impulse = useCallback((clientX: number, dx: number, strength: number) => {
+    const rect = wrapRef.current?.getBoundingClientRect();
+    if (!rect || rect.width === 0) return;
+    const px = clientX - rect.left;
+    const spread = rect.width * 0.17;
+    const kick = Math.max(-48, Math.min(48, dx)) * strength;
+    for (let i = 0; i < SEGMENTS; i++) {
+      const cx = ((i + 0.5) / SEGMENTS) * rect.width;
+      const falloff = Math.exp(-(((px - cx) / spread) ** 2));
+      vel.current[i] += kick * falloff;
+    }
+    startLoop();
+  }, [startLoop]);
+
+  function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (reducedMotion()) return;
+    pointer.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), down: true };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    impulse(e.clientX, e.pointerType === "touch" ? 16 : 10, 0.011);
+  }
+
+  function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (reducedMotion()) return;
+    const p = pointer.current;
+    const now = performance.now();
+    if (!p || p.id !== e.pointerId) {
+      // Hover brush (mouse/pen, no button): a light stroke sets it swaying.
+      if (e.pointerType === "mouse" || e.pointerType === "pen") {
+        pointer.current = { id: e.pointerId, x: e.clientX, y: e.clientY, t: now, down: false };
+      }
+      return;
+    }
+    const dx = e.clientX - p.x;
+    const dt = Math.max(1, now - p.t);
+    p.x = e.clientX; p.y = e.clientY; p.t = now;
+    if (Math.abs(dx) < 0.5) return;
+    if (p.down) {
+      // Drag: nearby segments follow the finger, velocity is kept so
+      // releasing flings the strand like a real hanging garland.
+      const rect = wrapRef.current?.getBoundingClientRect();
+      if (rect && rect.width > 0) {
+        const px = e.clientX - rect.left;
+        const spread = rect.width * 0.2;
+        for (let i = 0; i < SEGMENTS; i++) {
+          const cx = ((i + 0.5) / SEGMENTS) * rect.width;
+          const falloff = Math.exp(-(((px - cx) / spread) ** 2));
+          angle.current[i] = Math.max(-MAX_ANGLE, Math.min(MAX_ANGLE,
+            angle.current[i] + (dx / rect.width) * 1.5 * falloff));
+          vel.current[i] = vel.current[i] * 0.35 + ((dx / dt) * 1000 / rect.width) * 1.5 * falloff * 0.65;
+        }
+        apply();
+        startLoop();
+      }
+    } else {
+      impulse(e.clientX, dx, 0.009);
+    }
+  }
+
+  function endPointer(e: React.PointerEvent<HTMLDivElement>) {
+    if (pointer.current?.id === e.pointerId) {
+      const wasDown = pointer.current.down;
+      pointer.current = null;
+      if (wasDown) startLoop(); // release: physics takes over with kept velocity
+    }
+  }
+
   return (
-    <div className="relative shrink-0 select-none" aria-hidden>
-      <svg className="block w-full" height={compact ? 30 : 38} viewBox="0 0 560 38" preserveAspectRatio="none">
-        <rect x="0" y="0" width="560" height="22" fill="#7B2D26" />
-        <rect x="0" y="0" width="560" height="3" fill="#C9962E" />
-        <rect x="0" y="19" width="560" height="3" fill="#C9962E" />
-        {temples.map((i) => (
-          <g key={i} transform={`translate(${i * 20} 4)`}>
-            <path d="M10 1 L16 12 L13.4 12 L13.4 15 L6.6 15 L6.6 12 L4 12 Z" fill="#E9A13B" />
-            <circle cx="10" cy="8.6" r="1.7" fill="#7B2D26" />
-          </g>
-        ))}
-        {/* jasmine string: sagging thread + hanging buds/flowers */}
-        <path d="M0 24 Q 70 36 140 24 T 280 24 T 420 24 T 560 24" fill="none" stroke="#4E7A3E" strokeWidth="1.6" />
-        {jasmine.map((i) => {
-          const x = 16 + i * 31;
-          const sag = 5.5 * Math.abs(Math.sin((x / 140) * Math.PI));
-          const y = 25 + sag;
-          return i % 3 === 1 ? (
-            <g key={i} transform={`translate(${x - 7} ${y - 2}) scale(0.36)`}>
-              {[0, 72, 144, 216, 288].map((deg) => (
-                <ellipse key={deg} cx="20" cy="10.5" rx="6.4" ry="9.5" fill="#FFFDF6"
-                  stroke="#E3D3AE" strokeWidth="2.4" transform={`rotate(${deg} 20 20)`} />
-              ))}
-              <circle cx="20" cy="20" r="4.6" fill="#E9A13B" />
-            </g>
-          ) : (
-            <g key={i} transform={`translate(${x - 5} ${y - 1}) scale(0.28)`}>
-              <path d="M20 4 C27 12 29 20 26.5 28 C24.8 33.5 15.2 33.5 13.5 28 C11 20 13 12 20 4 Z"
-                fill="#FFFDF6" stroke="#C9B98A" strokeWidth="2.6" />
-              <path d="M13.5 29 C16 33 24 33 26.5 29 L24 35 L16 35 Z" fill="#4E7A3E" />
-            </g>
-          );
-        })}
-      </svg>
+    <div ref={wrapRef}
+      className="ak-garland relative h-[44px] w-full max-w-full shrink-0 select-none overflow-hidden cursor-grab active:cursor-grabbing"
+      style={{ touchAction: "pan-y" }}
+      aria-hidden
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={endPointer}
+      onPointerCancel={endPointer}
+      onPointerLeave={endPointer}>
+      {Array.from({ length: SEGMENTS }, (_, i) => (
+        <span key={i}
+          ref={(el) => { segRefs.current[i] = el; }}
+          className="absolute top-0 block h-[44px] overflow-hidden"
+          style={{
+            left: `${(i / SEGMENTS) * 100}%`,
+            width: `${100 / SEGMENTS}%`,
+            transformOrigin: "50% 0%",
+            willChange: "transform",
+          }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/figma/garland.svg" alt="" draggable={false}
+            className="absolute top-0 block h-[44px] max-w-none pointer-events-none"
+            style={{ width: `${SEGMENTS * 100}%`, left: `${-i * 100}%` }} />
+        </span>
+      ))}
       {dropKey > 0 && (
-        <span key={dropKey} className="ak-flower-drop absolute left-1/2 top-0 -translate-x-1/2">
+        <span key={dropKey} className="ak-flower-drop absolute left-1/2 top-0 -translate-x-1/2 pointer-events-none z-10">
           <JasmineFlower size={26} />
         </span>
       )}
@@ -95,7 +220,7 @@ export function TranslatingBuds({ label }: { label: string }) {
     <span className="inline-flex items-center gap-1.5" role="status" aria-label={label}>
       {[0, 1, 2].map((i) => (
         <span key={i} className="ak-bud-pulse inline-block" style={{ animationDelay: `${i * 180}ms` }}>
-          <JasmineBud size={17} />
+          <JasmineBud size={20} />
         </span>
       ))}
       <span>{label}</span>
@@ -104,8 +229,43 @@ export function TranslatingBuds({ label }: { label: string }) {
 }
 
 /**
- * Original cartoon avatar. Mouth opens with real playback amplitude when
- * `talking`; `smile` for correct-answer / celebrate moments.
+ * Tiny red bindi dot that quietly carries the live/demo state instead of
+ * a text label. Solid red = live Sarvam APIs; hollow faded ring = demo
+ * mode; pale = still checking. The words live in title/aria-label only.
+ */
+export function LiveBindi({ live }: { live: boolean | null }) {
+  const label = live === true
+    ? "Live — Sarvam APIs connected"
+    : live === false
+      ? "Sample replies — no live APIs"
+      : "Checking connection…";
+  return (
+    <span role="img" aria-label={label} title={label}
+      className="inline-block h-2 w-2 shrink-0 rounded-full"
+      style={live === true
+        ? { background: "#b91c1c", boxShadow: "0 0 0 2.5px rgba(185,28,28,0.18)" }
+        : live === false
+          ? { background: "transparent", border: "1.5px solid rgba(185,28,28,0.55)" }
+          : { background: "rgba(185,28,28,0.35)" }} />
+  );
+}
+
+/**
+ * Very small uno-reverse style demo switch-view button, meant to sit
+ * beside the bindi dot in the bottom area of a chat screen.
+ */
+export function SwitchViewButton({ onClick, label }: { onClick: () => void; label: string }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} title={label}
+      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line/70 bg-white/70 text-muted transition hover:text-maroon hover:border-maroon/40 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-maroon/50">
+      <ArrowsCounterClockwise size={13} weight="bold" aria-hidden />
+    </button>
+  );
+}
+
+/**
+ * Real Figma avatar. While `talking`, playback amplitude drives a subtle
+ * scale/bob (transform only); `smile` gives a gentle settle scale.
  */
 export function CartoonAvatar({ role, size = 56, talking = false, smile = false }: {
   role: "ammamma" | "grandchild";
@@ -120,42 +280,16 @@ export function CartoonAvatar({ role, size = 56, talking = false, smile = false 
     window.addEventListener("puppet-amplitude", onAmp);
     return () => window.removeEventListener("puppet-amplitude", onAmp);
   }, [talking]);
-  const mouthRy = talking ? 1.4 + amp * 4.2 : smile ? 2.6 : 1.8;
   const ammamma = role === "ammamma";
+  const transform = talking
+    ? `translateY(${(-amp * 3).toFixed(2)}px) scale(${(1 + amp * 0.045).toFixed(3)})`
+    : smile ? "scale(1.01)" : undefined;
   return (
-    <svg width={size} height={size} viewBox="0 0 100 100" role="img"
-      aria-label={ammamma ? "Ammamma" : "Grandchild"} className="shrink-0">
-      <circle cx="50" cy="50" r="49" fill={ammamma ? "#FBE3C2" : "#D7E8F5"} />
-      {/* shoulders / saree or shirt */}
-      <path d="M14 100 C18 78 34 70 50 70 C66 70 82 78 86 100 Z" fill={ammamma ? "#7B2D26" : "#2F4B7C"} />
-      {ammamma && <path d="M14 100 C20 82 34 73 48 71 L40 100 Z" fill="#C9962E" opacity="0.9" />}
-      {ammamma && <path d="M62 72 C72 75 81 84 86 100 L74 100 C72 88 68 79 62 72Z" fill="#5C1F1A" />}
-      {/* neck + face */}
-      <rect x="44" y="60" width="12" height="12" rx="4" fill="#D99E67" />
-      <ellipse cx="50" cy="44" rx="21" ry="23" fill="#E8B98A" />
-      {ammamma ? (
-        <>
-          <circle cx="50" cy="18" r="9" fill="#D8D2C8" />
-          <path d="M29 42 a21 23 0 0 1 42 0 l0 -7 a21 17 0 0 0 -42 0 Z" fill="#D8D2C8" />
-          <circle cx="50" cy="33" r="2.8" fill="#B5442C" />
-          <circle cx="41.5" cy="46" r="7" fill="none" stroke="#2E2118" strokeWidth="2" />
-          <circle cx="58.5" cy="46" r="7" fill="none" stroke="#2E2118" strokeWidth="2" />
-          <line x1="48.5" y1="46" x2="51.5" y2="46" stroke="#2E2118" strokeWidth="2" />
-          <circle cx="29.5" cy="52" r="2.4" fill="#E9A13B" />
-          <circle cx="70.5" cy="52" r="2.4" fill="#E9A13B" />
-        </>
-      ) : (
-        <path d="M28.5 44 a21.5 23 0 0 1 43 0 c-3-7-9-10-21.5-10 C37.5 34 31.5 37 28.5 44 Z" fill="#2E2118" />
-      )}
-      <circle cx="41.5" cy="46" r="2.3" fill="#2E2118" />
-      <circle cx="58.5" cy="46" r="2.3" fill="#2E2118" />
-      {smile && !talking ? (
-        <path d="M42 57 Q50 64 58 57" fill="none" stroke="#7B2D26" strokeWidth="2.6" strokeLinecap="round" />
-      ) : (
-        <ellipse cx="50" cy="58" rx="4.6" ry={mouthRy} fill="#7B2D26" style={{ transition: "all .07s" }} />
-      )}
-      <circle cx="36" cy="54" r="3.4" fill="#C65D7B" opacity="0.35" />
-      <circle cx="64" cy="54" r="3.4" fill="#C65D7B" opacity="0.35" />
-    </svg>
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={ammamma ? "/figma/ammamma.svg" : "/figma/grandson.svg"}
+      alt={ammamma ? "Ammamma" : "Grandchild"} width={size} height={size}
+      draggable={false}
+      className="shrink-0 select-none"
+      style={{ width: size, height: size, transform, transition: "transform 90ms ease-out", willChange: talking ? "transform" : undefined }} />
   );
 }

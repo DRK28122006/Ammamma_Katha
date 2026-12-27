@@ -1,12 +1,15 @@
 "use client";
 
-import { Flame, Star, Snowflake, Check } from "@phosphor-icons/react";
+import { useState } from "react";
+import { Snowflake } from "@phosphor-icons/react";
 import type { LessonData, WordEntry } from "../../lib/persistence";
 import { WORDS, lessonForWord, dayKey } from "../../lib/persistence";
 import { LearnPath } from "./LearnPath";
+import { LettersSection } from "./LettersSection";
+import { StatPills } from "./StatPills";
 import { BorderBand, JasmineBud, JasmineFlower } from "../design/Identity";
 
-export function LearnTab({ xp, streak, freeze, words, learnDays, freezeUsedDays, onLesson }: {
+export function LearnTab({ xp, streak, freeze, words, learnDays, freezeUsedDays, onLesson, onLetterPracticed }: {
   xp: number;
   streak: number;
   freeze: number;
@@ -14,7 +17,9 @@ export function LearnTab({ xp, streak, freeze, words, learnDays, freezeUsedDays,
   learnDays: string[];
   freezeUsedDays: string[];
   onLesson: (lesson: LessonData) => void;
+  onLetterPracticed?: () => void;
 }) {
+  const [view, setView] = useState<"words" | "letters">("words");
   const last7 = Array.from({ length: 7 }, (_, i) => dayKey(new Date(Date.now() - (6 - i) * 86400000)));
   const due = [...words].filter((w) => w.dueAt <= Date.now()).sort((a, b) => a.dueAt - b.dueAt);
   const nextWord = WORDS.find((w) => !words.some((x) => x.id === w.id)) ?? WORDS[0];
@@ -40,51 +45,57 @@ export function LearnTab({ xp, streak, freeze, words, learnDays, freezeUsedDays,
   return (
     <div className="w-full">
       <BorderBand compact />
-      <div className="px-6 py-5 max-w-2xl mx-auto w-full">
-      <div className="flex justify-between items-center font-bold text-[17px]">
-        <span className="text-[#B97A14] inline-flex items-center gap-1.5"><Flame size={24} weight="fill" /> {streak}</span>
-        <span className="text-teal inline-flex items-center gap-1.5"><Star size={24} weight="fill" /> {xp} XP</span>
-        <span className="text-indigo inline-flex items-center gap-1.5"><Snowflake size={24} weight="fill" /> {freeze}</span>
+      <div className="px-5 pt-2 pb-8 max-w-[430px] mx-auto w-full flex flex-col gap-5">
+      {/* Real passed state only (fresh learner: 0 / 0 / 0), custom SVG icons. */}
+      <StatPills streak={streak} xp={xp} freeze={freeze} />
+      <div className="flex gap-2" role="tablist" aria-label="Learn section">
+        <button role="tab" aria-selected={view === "words"} onClick={() => setView("words")}
+          className={`flex-1 min-h-[48px] rounded-[16px] font-bold text-[16px] transition-opacity duration-200 ${view === "words" ? "bg-forest text-white" : "bg-white text-ink opacity-70"}`}>
+          Words
+        </button>
+        <button role="tab" aria-selected={view === "letters"} onClick={() => setView("letters")}
+          className={`flex-1 min-h-[48px] rounded-[16px] font-bold text-[16px] transition-opacity duration-200 ${view === "letters" ? "bg-maroon text-white" : "bg-white text-ink opacity-70"}`}>
+          Letters · <span lang="te">అక్షరాలు</span>
+        </button>
       </div>
-      <h2 className="text-[28px] font-bold text-maroon mt-5">Words from Ammamma</h2>
-      <p className="text-muted text-[16px] leading-relaxed mt-1">
-        Every voice note adds a word to your path.<br />
-        Streak is for lessons. Chatting is always free.
+      {view === "letters" ? (
+        <div className="ak-page-in"><LettersSection onPracticed={onLetterPracticed} /></div>
+      ) : (
+      <div className="ak-page-in flex flex-col gap-5">
+      <h2 className="text-[30px] font-extrabold leading-[1.42] text-maroon">Words from Ammamma</h2>
+      <p className="text-ink text-[16px] font-medium leading-[1.42]">
+        Every voice note adds a word to your path. Streak is for lessons. Chatting is always free.
       </p>
-      <div className="flex gap-1.5 mt-5" aria-label={`${streak} day learning streak`}>
+      <div className="flex gap-1 items-center" aria-label={`${streak} day learning streak`}>
         {last7.map((d) => {
           const learned = learnDays.includes(d);
           const frozen = freezeUsedDays.includes(d);
           return (
             <span key={d} title={d}
-              className={`w-9 h-9 rounded-full border-[1.5px] border-[#BFDCD4] flex items-center justify-center ${learned ? "bg-teal" : frozen ? "bg-indigo" : "bg-surface"}`}>
-              {learned && <Check size={17} weight="bold" color="#FFF6E3" />}
-              {frozen && !learned && <Snowflake size={16} weight="fill" color="#FFF6E3" />}
+              className="flex items-center justify-center shrink-0">
+              {learned ? <JasmineFlower size={46} /> : frozen ? <Snowflake size={28} weight="fill" color="#154a75" /> : <JasmineBud size={46} />}
+              
             </span>
           );
         })}
       </div>
-      <p className="text-[14px] mt-3 inline-flex items-center gap-1.5">
-        <Snowflake size={17} weight="fill" color="#146B66" />
-        <b>{freeze} freeze days left</b>
-        <span className="text-muted">· missed a day? Streak stays safe.</span>
+      <p className="text-[14px] font-medium leading-[1.42] text-ink">
+        {freeze} freeze days left · earn 1 every 3-day streak (max 2) · missed a day? Streak stays safe.
       </p>
       <button onClick={startReview}
-        className="mt-6 w-full bg-forest text-paper font-bold text-[16px] rounded-2xl py-4 min-h-[56px] shadow-[0_4px_0_#083D27]">
-        {"START TODAY'S LESSON"}
+        className="w-full bg-forest text-white font-bold text-[18px] leading-[1.28] rounded-[18px] px-4 py-[14px] min-h-[56px] flex items-center justify-center">
+        {"Start today's lesson"}
       </button>
       {words.length > 0 && (
-        <p className="text-muted text-[14px] mt-3">
+        <p className="text-muted text-[14px] font-medium">
           {words.length} word{words.length > 1 ? "s" : ""} learned from Ammamma&apos;s voice notes.
         </p>
       )}
-      <div className="flex items-center gap-5 mt-6 text-[13px] font-semibold text-muted">
-        <span className="inline-flex items-center gap-1.5"><JasmineFlower size={22} /> Open flower = next / learned</span>
-        <span className="inline-flex items-center gap-1.5"><JasmineBud size={20} /> Bud = locked</span>
-      </div>
-      <div className="mt-6">
+      <div>
         <LearnPath words={words} onLesson={onLesson} bloomId={nextWord.id} />
       </div>
+      </div>
+      )}
       </div>
     </div>
   );

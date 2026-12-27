@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChatCircle, Leaf, BookOpen, ShieldCheck, Flame, SpeakerHigh, Warning, Heart, ArrowsLeftRight, Play } from "@phosphor-icons/react";
+import { ChatCircle, Leaf, BookOpen, ShieldCheck, SpeakerHigh, Warning, Heart, ArrowsLeftRight, Play } from "@phosphor-icons/react";
 import type { Chapter, LessonData, Message, Role, SavedState } from "../../lib/persistence";
 import {
   WORDS, applyFreeze, clearState, computeStreak, dayKey, demoLessonFor,
   lessonFromApi, loadState, saveState, seedState,
 } from "../../lib/persistence";
 import { putAudio, getAudio, clearAudio, base64ToBlob, playBlob, speakText } from "../../lib/audio";
-import { apiLesson, apiSpeak, apiStatus, apiTranscribe, apiTranslate } from "../../lib/api";
+import { apiLesson, apiSpeak, apiStatus, apiTranscribe, apiTranslate, isAbortError } from "../../lib/api";
 import { extForMime } from "../../lib/recorder";
 import { ChatScreen } from "../chat/ChatScreen";
 import type { BubbleHandlers } from "../chat/ChatMessages";
@@ -17,7 +17,11 @@ import { LessonTab } from "../learn/LessonTab";
 import { LearnTab } from "../learn/LearnTab";
 import { KathaTab } from "../katha/KathaTab";
 import { SafetyScreen } from "../safety/SafetyScreen";
-import { BorderBand, CartoonAvatar } from "../design/Identity";
+import { BorderBand, CartoonAvatar, LiveBindi } from "../design/Identity";
+import { AiAmmammaChat } from "../bot/AiAmmammaChat";
+import { DailyPrompt } from "../onboarding/DailyPrompt";
+import { Walkthrough } from "../onboarding/Walkthrough";
+import { syncNow, mergeSnapshots, getSyncStatus, createPairCode, joinPairCode } from "../../lib/sync";
 
 type Tab = "chat" | "learn" | "stories" | "safety";
 type ElderView = "chat" | "help" | "approve";
@@ -29,10 +33,19 @@ const TABS: { id: Tab; label: string; icon: typeof ChatCircle }[] = [
   { id: "safety", label: "Safety", icon: ShieldCheck },
 ];
 
-export function AppShell({ initialRole }: { initialRole: Role }) {
+export function AppShell({ initialRole, initialMode = "family" }: { initialRole: Role; initialMode?: "family" | "ai" }) {
+  const [mode, setMode] = useState<"family" | "ai">(initialMode);
   const [state, setState] = useState<SavedState>(() => seedState(initialRole));
   const [role, setRole] = useState<Role>(initialRole);
   const [tab, setTab] = useState<Tab>("chat");
+  const [tabDir, setTabDir] = useState<"left" | "right">("right");
+  /* Directional tab switch: slide in from the side the tab sits on. */
+  const selectTab = useCallback((next: Tab) => {
+    const from = TABS.findIndex((t) => t.id === tab);
+    const to = TABS.findIndex((t) => t.id === next);
+    if (to !== from) setTabDir(to > from ? "right" : "left");
+    setTab(next);
+  }, [tab]);
   const [elderView, setElderView] = useState<ElderView>("chat");
   const [approveChapter, setApproveChapter] = useState<Chapter | null>(null);
   const [lesson, setLesson] = useState<{ data: LessonData; msgId?: string } | null>(null);
@@ -46,6 +59,20 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
   stateRef.current = state;
 
   const streak = computeStreak(state.learnDays, state.freezeUsedDays);
+  useEffect(() => {
+    if (!hydrated) return;
+    let stop = false;
+    const run = async () => {
+      const cur = stateRef.current;
+      const r = await syncNow({ messages: cur.messages, words: cur.words, chapters: cur.chapters });
+      if (stop || !r.merged) return;
+      setState((prev) => ({ ...prev, ...mergeSnapshots({ messages: prev.messages, words: prev.words, chapters: prev.chapters }, r.merged!) }));
+    };
+    void run();
+    const iv = setInterval(() => void run(), 60000);
+    window.addEventListener("online", run);
+    return () => { stop = true; clearInterval(iv); window.removeEventListener("online", run); };
+  }, [hydrated]);
 
   useEffect(() => {
     const saved = loadState();
@@ -88,12 +115,14 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
     setToast({ text, actionLabel, action });
     toastTimer.current = setTimeout(() => setToast(null), actionLabel ? 6000 : 3400);
   }, []);
-  const toastEl = toast && (
-    <div className="absolute bottom-28 left-1/2 -translate-x-1/2 bg-ink text-paper font-bold rounded-full pl-5 pr-2 py-1.5 text-[15px] whitespace-nowrap z-30 inline-flex items-center gap-2 shadow-lg" role="status">
+  /* Toast clears the bottom nav, and the composer too in chat/elder.
+     Text wraps (no nowrap clipping on a 390px phone). */
+  const toastEl = (variant: "" | "above-composer" | "elder" = "") => toast && (
+    <div className={`ak-toast${variant ? ` ak-toast--${variant}` : ""}`} role="status">
       <span>{toast.text}</span>
       {toast.actionLabel && (
         <button onClick={() => { toast.action?.(); setToast(null); }}
-          className="bg-[#F3C26B] text-maroon font-bold rounded-full px-4 min-h-[44px]">
+          className="bg-peach text-maroon font-bold rounded-[24px] px-[14px] min-h-[44px] shrink-0">
           {toast.actionLabel}
         </button>
       )}
@@ -104,75 +133,163 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
     setState((s) => ({ ...s, messages: s.messages.map((m) => (m.id === id ? { ...m, ...patch } : m)) }));
   }, []);
 
+  /* One AbortController per in-flight message pipeline, so Cancel and
+     Retry can stop a slow/stuck run. A superseded run must never patch
+     the bubble afterwards (that is how an offline text note was once
+     overwritten by a canned demo voice bubble on reconnect). */
+  const pipelineCtrls = useRef(new Map<string, AbortController>());
+  const beginPipeline = useCallback((id: string) => {
+    pipelineCtrls.current.get(id)?.abort();
+    const ctrl = new AbortController();
+    pipelineCtrls.current.set(id, ctrl);
+    return ctrl;
+  }, []);
+  const endPipeline = useCallback((id: string, ctrl: AbortController) => {
+    if (pipelineCtrls.current.get(id) === ctrl) pipelineCtrls.current.delete(id);
+  }, []);
+
+  const cancelMsg = useCallback((id: string) => {
+    pipelineCtrls.current.get(id)?.abort();
+    pipelineCtrls.current.delete(id);
+    patchMsg(id, {
+      status: "failed", pipelineStep: undefined,
+      error: "Cancelled. Your message is safe here — tap Retry when ready.",
+    });
+  }, [patchMsg]);
+
   /**
-   * Send pipeline: bubble first (playable), then transcribe -> translate ->
-   * lesson -> app voice, filling the bubble step by step. Any failure keeps
-   * the audio and offers Retry; 402 shows credits banner + demo fallback.
+   * Shared tail of both pipelines: lesson + app voice in parallel (both
+   * only need the transcript/translation), then mark sent. Preserves the
+   * user's own transcript/translation exactly; demo fallbacks only fill
+   * gaps, never replace real words.
    */
-  const runPipeline = useCallback(async (msg: Message) => {
+  const finishPipeline = useCallback(async (
+    msg: Message, transcript: string, translation: string, demoIn: boolean, signal: AbortSignal,
+  ) => {
+    const sender = msg.sender;
+    const tgtLang = sender === "ammamma" ? "en-IN" : "te-IN";
+    const learner: Role = sender === "ammamma" ? "grandchild" : "ammamma";
+    let demo = demoIn;
+    patchMsg(msg.id, { transcript, translation, pipelineStep: "lesson", demo });
+    const [ls, sp] = await Promise.all([
+      apiLesson(transcript, learner, signal).catch((e) => {
+        if (isAbortError(e)) throw e;
+        return null;
+      }),
+      translation
+        ? apiSpeak(translation, tgtLang, "ammamma", signal).catch((e) => {
+            if (isAbortError(e) && signal.aborted) throw e;
+            return null; // app voice is best-effort; message still sends
+          })
+        : Promise.resolve(null),
+    ]);
+    if (signal.aborted) return;
+    if (ls?.creditsFinished || sp?.creditsFinished) {
+      setBanner("Sarvam credits finished — the chat still works. Add credits to go live again.");
+      demo = true;
+    }
+    if (ls?.demo || sp?.demo) demo = true;
+    const lessonData = (ls ? lessonFromApi(ls.data, learner) : null) ?? demoLessonFor(transcript, learner);
+    let appVoiceAudioId = msg.appVoiceAudioId;
+    if (sp?.ok && sp.data.audioBase64) {
+      appVoiceAudioId = `appvoice-${msg.id}`;
+      await putAudio(appVoiceAudioId, base64ToBlob(sp.data.audioBase64));
+    }
+    if (signal.aborted) return;
+    patchMsg(msg.id, {
+      transcript, translation, lesson: lessonData, appVoiceAudioId,
+      status: "sent", pipelineStep: "done", demo, error: undefined,
+    });
+    if (demo) setState((st) => ({ ...st, demo: true }));
+  }, [patchMsg]);
+
+  /**
+   * Voice pipeline: bubble first (playable), then transcribe -> translate
+   * -> lesson + app voice, filling the bubble step by step. Any failure
+   * keeps the audio and the user's words, and offers Retry; 402 shows
+   * credits banner + demo fallback. Each step has a client timeout.
+   */
+  const runVoicePipeline = useCallback(async (msg: Message) => {
+    const ctrl = beginPipeline(msg.id);
+    const { signal } = ctrl;
     const sender = msg.sender;
     const srcLang = sender === "ammamma" ? "te-IN" : "en-IN";
     const tgtLang = sender === "ammamma" ? "en-IN" : "te-IN";
-    const learner: Role = sender === "ammamma" ? "grandchild" : "ammamma";
     let demo = stateRef.current.demo;
-    let transcript = msg.transcript;
+    // A real transcript already on the bubble is never overwritten.
+    let transcript = msg.transcript && msg.transcript !== "…" ? msg.transcript : "";
     let translation = msg.translation;
-
-    const creditsFallback = () => {
-      setBanner("Sarvam credits finished — demo mode is on so the chat still works. Add credits to go live again.");
-      demo = true;
-    };
-
     try {
-      // 1) Transcribe
       patchMsg(msg.id, { status: "sending", pipelineStep: "transcribe", error: undefined });
-      const blob = msg.audioId ? await getAudio(msg.audioId) : null;
-      const tr = await apiTranscribe(blob, srcLang, `voice.${blob ? extForMime(blob.type) : "webm"}`);
-      if (tr.creditsFinished) creditsFallback();
-      else if (!tr.ok) throw new Error(tr.data.error ?? "Transcription failed");
-      if (tr.demo) demo = true;
-      if (tr.data.transcript) transcript = tr.data.transcript;
-      if (!transcript || transcript === "…") {
+      if (!transcript) {
+        const blob = msg.audioId ? await getAudio(msg.audioId) : null;
+        if (signal.aborted) return;
+        const tr = await apiTranscribe(blob, srcLang, `voice.${blob ? extForMime(blob.type) : "webm"}`, signal);
+        if (signal.aborted) return;
+        if (tr.creditsFinished) {
+          setBanner("Sarvam credits finished — the chat still works. Add credits to go live again.");
+          demo = true;
+        } else if (!tr.ok) throw new Error(tr.data.error ?? "Transcription failed");
+        if (tr.demo) demo = true;
+        if (tr.data.transcript && tr.data.transcript !== "…") transcript = tr.data.transcript;
+      }
+      if (!transcript) {
+        // Demo/no-recording fallback only: no real words exist to preserve.
         transcript = sender === "ammamma" ? "ఈరోజు పప్పు, అన్నం చేశాను" : "Save some for me, Ammamma!";
         demo = true;
       }
       patchMsg(msg.id, { transcript, pipelineStep: "translate", demo });
-
-      // 2) Translate
-      const tl = await apiTranslate(transcript, srcLang, tgtLang);
-      if (tl.creditsFinished) creditsFallback();
-      else if (!tl.ok) throw new Error(tl.data.error ?? "Translation failed");
+      const tl = await apiTranslate(transcript, srcLang, tgtLang, signal);
+      if (signal.aborted) return;
+      if (tl.creditsFinished) {
+        setBanner("Sarvam credits finished — the chat still works. Add credits to go live again.");
+        demo = true;
+      } else if (!tl.ok && !tl.data.translatedText) throw new Error(tl.data.error ?? "Translation failed");
       if (tl.demo) demo = true;
       if (tl.data.translatedText) translation = tl.data.translatedText;
-      patchMsg(msg.id, { translation, pipelineStep: "lesson", demo });
-
-      // 3) Lesson from the sender's actual words
-      const ls = await apiLesson(transcript, learner);
-      if (ls.creditsFinished) creditsFallback();
-      if (ls.demo) demo = true;
-      const lessonData = lessonFromApi(ls.data, learner) ?? demoLessonFor(transcript, learner);
-      patchMsg(msg.id, { lesson: lessonData, pipelineStep: "speak", demo });
-
-      // 4) App voice for the receiver (Bulbul live; demo = speechSynthesis on play)
-      const sp = await apiSpeak(translation, tgtLang);
-      if (sp.creditsFinished) creditsFallback();
-      if (sp.demo) demo = true;
-      let appVoiceAudioId: string | undefined;
-      if (sp.ok && sp.data.audioBase64) {
-        appVoiceAudioId = `appvoice-${msg.id}`;
-        await putAudio(appVoiceAudioId, base64ToBlob(sp.data.audioBase64));
-      }
-      patchMsg(msg.id, {
-        appVoiceAudioId, status: "sent", pipelineStep: "done", demo, error: undefined,
-      });
-      if (demo) setState((s) => ({ ...s, demo: true }));
+      await finishPipeline(msg, transcript, translation, demo, signal);
     } catch (e) {
+      if (signal.aborted) return; // Cancel already patched the bubble.
       patchMsg(msg.id, {
-        status: "failed",
+        status: "failed", pipelineStep: undefined,
+        ...(transcript ? { transcript } : {}),
         error: e instanceof Error ? e.message : "Something failed. Your voice note is safe — tap Retry.",
       });
+    } finally {
+      endPipeline(msg.id, ctrl);
     }
-  }, [patchMsg]);
+  }, [beginPipeline, endPipeline, finishPipeline, patchMsg]);
+
+  /** Text pipeline: same bubble, same id, user's exact words preserved. */
+  const runTextPipeline = useCallback(async (msg: Message) => {
+    const ctrl = beginPipeline(msg.id);
+    const { signal } = ctrl;
+    const srcLang = msg.sender === "ammamma" ? "te-IN" : "en-IN";
+    const tgtLang = msg.sender === "ammamma" ? "en-IN" : "te-IN";
+    let demo = stateRef.current.demo;
+    try {
+      patchMsg(msg.id, { status: "sending", pipelineStep: "translate", error: undefined });
+      const tl = await apiTranslate(msg.transcript, srcLang, tgtLang, signal);
+      if (signal.aborted) return;
+      if (tl.creditsFinished) {
+        setBanner("Sarvam credits finished — the chat still works.");
+        demo = true;
+      } else if (!tl.ok && !tl.data.translatedText) {
+        throw new Error(tl.data.error ?? "Translation failed. Your message is safe — tap Retry.");
+      }
+      if (tl.demo) demo = true;
+      const translation = tl.data.translatedText ?? msg.translation ?? msg.transcript;
+      await finishPipeline(msg, msg.transcript, translation, demo, signal);
+    } catch (e) {
+      if (signal.aborted) return;
+      patchMsg(msg.id, {
+        status: "failed", pipelineStep: undefined,
+        error: e instanceof Error ? e.message : "Translation failed. Your message is safe — tap Retry.",
+      });
+    } finally {
+      endPipeline(msg.id, ctrl);
+    }
+  }, [beginPipeline, endPipeline, finishPipeline, patchMsg]);
 
   const sendVoice = useCallback((
     blob: Blob | null, durationSec: number, thread = "Childhood home", quote?: Message | null,
@@ -182,7 +299,7 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
       id, sender: role, kind: "voice", transcript: "…", translation: "",
       language: role === "ammamma" ? "telugu" : "english",
       durationSec: Math.max(1, durationSec),
-      time: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+      time: new Date().toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }),
       createdAt: Date.now(), status: "sending", thread,
       audioId: blob ? `audio-${id}` : undefined,
       quotedId: quote?.id, quotedText: quote ? quote.transcript.slice(0, 70) : undefined,
@@ -193,56 +310,41 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
     if (role === "ammamma") showToast("పంపించారు · Sent");
     void (async () => {
       if (blob && msg.audioId) await putAudio(msg.audioId, blob);
-      await runPipeline(msg);
+      await runVoicePipeline(msg);
     })();
-  }, [role, runPipeline, showToast]);
+  }, [role, runVoicePipeline, showToast]);
 
   const sendText = useCallback((text: string, thread = "Childhood home", quote?: Message | null) => {
-    const id = `m${Date.now()}`;
+    const id = `m${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const msg: Message = {
       id, sender: role, kind: "text", transcript: text, translation: "",
       language: role === "ammamma" ? "telugu" : "english",
       durationSec: 0,
-      time: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+      time: new Date().toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true }),
       createdAt: Date.now(), status: "sending", thread,
       quotedId: quote?.id, quotedText: quote ? quote.transcript.slice(0, 70) : undefined,
       seen: true, demo: stateRef.current.demo,
     };
     setState((s) => ({ ...s, messages: [...s.messages, msg] }));
-    void (async () => {
-      const srcLang = role === "ammamma" ? "te-IN" : "en-IN";
-      const tgtLang = role === "ammamma" ? "en-IN" : "te-IN";
-      try {
-        const tl = await apiTranslate(text, srcLang, tgtLang);
-        if (tl.creditsFinished) setBanner("Sarvam credits finished — demo mode is on so the chat still works.");
-        const translation = tl.data.translatedText ?? text;
-        const ls = await apiLesson(text, role === "ammamma" ? "grandchild" : "ammamma");
-        const lessonData = lessonFromApi(ls.data, role === "ammamma" ? "grandchild" : "ammamma")
-          ?? demoLessonFor(text, role === "ammamma" ? "grandchild" : "ammamma");
-        patchMsg(id, { translation, lesson: lessonData, status: "sent", demo: tl.demo || ls.demo });
-      } catch {
-        patchMsg(id, { status: "failed", error: "Translation failed. Your message is safe — tap Retry." });
-      }
-    })();
-  }, [role, patchMsg]);
+    void runTextPipeline(msg);
+  }, [role, runTextPipeline]);
 
+  /** Retry runs the pipeline matching the message kind, in place:
+      same bubble, same words, quote/reaction/pin all preserved. */
   const retryMsg = useCallback((id: string) => {
     const msg = stateRef.current.messages.find((m) => m.id === id);
-    if (!msg) return;
-    if (msg.kind === "text") {
-      setState((s) => ({ ...s, messages: s.messages.filter((m) => m.id !== id) }));
-      sendText(msg.transcript, msg.thread);
-      return;
-    }
-    void runPipeline({ ...msg, transcript: msg.transcript === "…" ? "…" : msg.transcript });
-  }, [runPipeline, sendText]);
+    if (!msg || msg.status === "sending") return;
+    if (msg.kind === "text") void runTextPipeline(msg);
+    else void runVoicePipeline(msg);
+  }, [runTextPipeline, runVoicePipeline]);
 
-  // Auto-retry failed notes when back online.
+  // Auto-retry failed notes when back online (never ones the user
+  // cancelled, and never through the wrong pipeline).
   useEffect(() => {
     if (!online) return;
     stateRef.current.messages
-      .filter((m) => m.status === "failed")
-      .forEach((m) => void runPipeline(m));
+      .filter((m) => m.status === "failed" && !m.error?.startsWith("Cancelled"))
+      .forEach((m) => retryMsg(m.id));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [online]);
 
@@ -263,8 +365,15 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
         dueAt: Date.now() + 86400000 * Math.min(7, (existing?.reviews ?? 0) + 1),
         sourceMsgId: lesson.msgId,
       };
+      const newStreak = computeStreak(
+        s.learnDays.includes(today) ? s.learnDays : [...s.learnDays, today],
+        s.freezeUsedDays,
+      );
       return {
         ...s,
+        // Freeze rule: earn 1 freeze every 3-day streak milestone, max 2 held.
+        freeze: newStreak > 0 && newStreak % 3 === 0 && !s.learnDays.includes(today)
+          ? Math.min(2, s.freeze + 1) : s.freeze,
         xp: s.xp + 20,
         learnDays: s.learnDays.includes(today) ? s.learnDays : [...s.learnDays, today],
         words: existing ? s.words.map((w) => (w.id === data.id ? entry : w)) : [...s.words, entry],
@@ -292,16 +401,17 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
       });
     },
     onRetry: retryMsg,
+    onCancel: cancelMsg,
     onHeard: (id) => setState((s) => ({
       ...s,
       messages: s.messages.map((m) => (m.id === id && m.status === "sent" ? { ...m, status: "heard" as const, seen: true } : m)),
     })),
     onAppVoiceReady: (id, audioId) => patchMsg(id, { appVoiceAudioId: audioId }),
-  }), [patchMsg, retryMsg, showToast]);
+  }), [patchMsg, retryMsg, cancelMsg, showToast]);
 
   const threadsReady = useMemo(() => {
     const byThread = new Map<string, Message[]>();
-    state.messages.filter((m) => m.kind === "voice").forEach((m) => {
+    state.messages.filter((m) => m.kind === "voice" && !m.isSample).forEach((m) => {
       byThread.set(m.thread, [...(byThread.get(m.thread) ?? []), m]);
     });
     return [...byThread.entries()]
@@ -310,7 +420,7 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
   }, [state.messages, state.chapters]);
 
   function makeChapter(thread: string) {
-    const msgs = state.messages.filter((m) => m.thread === thread && m.kind === "voice");
+    const msgs = state.messages.filter((m) => m.thread === thread && m.kind === "voice" && !m.isSample);
     if (msgs.length < 3) return;
     const chapter: Chapter = {
       id: `ch-${Date.now()}`,
@@ -349,7 +459,7 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
   if (lesson) {
     const sourceMsg = lesson.msgId ? state.messages.find((m) => m.id === lesson.msgId) ?? null : null;
     return (
-      <div className="h-dvh overflow-y-auto bg-paper">
+      <div className="ak-lesson ak-page-in">
         <LessonTab lesson={lesson.data} role={role} sourceMsg={sourceMsg} live={live}
           onComplete={completeLesson} onClose={() => setLesson(null)} />
       </div>
@@ -371,153 +481,254 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
   if (role === "ammamma") {
     const chapterToDecide = approveChapter ?? pendingChapter ?? state.chapters[0];
     return (
-      <div className="h-dvh flex flex-col bg-paper max-w-2xl mx-auto w-full relative">
+      <div className="ak-app ak-app--elder ak-page-in">
+
         {elderView === "chat" && (
+          <div key="elder-chat" className="flex-1 min-h-0 flex flex-col ak-page-in">
           <ElderChat messages={state.messages} pendingChapter={pendingChapter} banner={banner} dropKey={dropKey}
-            onSendVoice={(blob, dur) => sendVoice(blob, dur)}
+            live={live} onSendVoice={(blob, dur, q) => sendVoice(blob, dur, undefined, q)} onSendText={(t, q) => sendText(t, undefined, q)}
             handlers={handlers}
             onHelp={() => { setElderView("help"); void speakHelp(); }}
             onApproveChapter={(c) => { setApproveChapter(c); setElderView("approve"); }}
-            onDecideChapter={decideChapter} />
+            onDecideChapter={decideChapter}
+            onSwitchView={live !== true ? () => setRole("grandchild") : undefined} />
+          </div>
         )}
         {elderView === "help" && (
-          <div className="flex-1 flex flex-col min-h-0">
+          <div key="elder-help" className="flex-1 flex flex-col min-h-0 ak-page-in">
             <BorderBand compact />
-            <div className="px-7 py-7 overflow-y-auto">
-            <h2 lang="te" className="text-[30px] font-bold text-maroon">సహాయం · Help</h2>
-            <div className="flex gap-4 py-6 border-b-2 border-line">
-              <span className="w-[62px] h-[62px] rounded-full bg-indigo flex items-center justify-center shrink-0"><SpeakerHigh size={31} weight="fill" color="#FFF6E3" /></span>
+            <div className="ak-scroll px-5 pt-2 pb-8 flex flex-col gap-[26px]">
+            <h2 lang="te" className="text-[30px] font-extrabold leading-[1.42] text-maroon">సహాయం · Help</h2>
+            <div className="flex gap-4 bg-white rounded-[18px] px-[18px] py-5">
+              <span className="w-12 h-12 rounded-full bg-indigo flex items-center justify-center shrink-0"><SpeakerHigh size={22} weight="fill" color="#ffffff" /></span>
               <div>
-                <b className="text-[21px]">వినండి · Listen</b>
-                <p className="text-muted text-[17px] leading-relaxed mt-1">ఏదైనా అర్థం కాకపోతే, నేను చెబుతాను.<br />If anything is unclear, I will explain.</p>
+                <b className="text-[18px] font-extrabold leading-[1.42]">వినండి · Listen</b>
+                <p className="text-muted text-[14px] font-medium leading-[1.42] mt-1">ఏదైనా అర్థం కాకపోతే, నేను చెబుతాను.<br />If anything is unclear, I will explain.</p>
                 <button
                   onClick={() => void speakHelp()}
-                  className="mt-3 inline-flex items-center gap-2 bg-indigo text-paper font-bold rounded-full px-5 min-h-[52px] text-[16px]">
-                  <Play size={18} weight="fill" /> వినండి · Listen <span className="text-[12px] opacity-85">యాప్ గొంతు · App voice</span>
+                  className="mt-3 inline-flex items-center gap-2 bg-indigo text-white font-bold rounded-[24px] px-[14px] py-2 min-h-[44px] text-[16px]">
+                  <Play size={18} weight="fill" /> వినండి · Listen <span className="text-[14px]">యాప్ గొంతు · App voice</span>
                 </button>
               </div>
             </div>
-            <div className="flex gap-4 py-6 border-b-2 border-line">
-              <span className="w-[62px] h-[62px] rounded-full bg-geru flex items-center justify-center shrink-0"><Warning size={31} weight="fill" color="#FFF6E3" /></span>
-              <div><b className="text-[21px] text-geru">జాగ్రత్త · Careful</b>
-                <p className="text-[17px] leading-relaxed mt-1">ఎవరైనా డబ్బు లేదా OTP అడిగితే, ముందు కుటుంబాన్ని అడగండి.<br /><span className="text-muted">If anyone asks for money or an OTP, ask family first.</span></p></div>
+            <div className="flex gap-4 bg-white rounded-[18px] px-[18px] py-5">
+              <span className="w-12 h-12 rounded-full bg-maroon flex items-center justify-center shrink-0"><Warning size={22} weight="fill" color="#ffffff" /></span>
+              <div><b className="text-[18px] font-extrabold leading-[1.42] text-maroon">జాగ్రత్త · Careful</b>
+                <p className="text-[14px] font-medium leading-[1.42] mt-1">ఎవరైనా డబ్బు లేదా OTP అడిగితే, ముందు కుటుంబాన్ని అడగండి.<br /><span className="text-muted">If anyone asks for money or an OTP, ask family first.</span></p></div>
             </div>
-            <div className="flex gap-4 py-6">
-              <span className="w-[62px] h-[62px] rounded-full bg-teal flex items-center justify-center shrink-0"><Heart size={31} weight="fill" color="#FFF6E3" /></span>
-              <div><b className="text-[21px]">నేర్చుకున్న పదాలు · Words learnt</b>
-                <p className="text-muted text-[17px] leading-relaxed mt-1">{state.words.length} పదాలు · బాగా చేస్తున్నారు!<br />You are doing well!</p></div>
+            <div className="flex gap-4 bg-white rounded-[18px] px-[18px] py-5">
+              <span className="w-12 h-12 rounded-full bg-forest flex items-center justify-center shrink-0"><Heart size={22} weight="fill" color="#ffffff" /></span>
+              <div><b className="text-[18px] font-extrabold leading-[1.42]">నేర్చుకున్న పదాలు · Words learnt</b>
+                <p className="text-muted text-[14px] font-medium leading-[1.42] mt-1">{state.words.length} పదాలు · బాగా చేస్తున్నారు!<br />You are doing well!</p></div>
             </div>
             <button onClick={() => setElderView("approve")}
-              className="w-full bg-paper text-teal font-bold text-[18px] rounded-2xl py-4 border-2 border-line shadow-[0_4px_0_#EAD9BE]">
+              className="w-full bg-white text-forest font-bold text-[18px] leading-[1.28] rounded-[18px] px-4 py-[14px] min-h-[56px] border-2 border-forest">
               మీ కథ చూడండి · SEE YOUR STORY
             </button>
             <button onClick={() => setElderView("chat")}
-              className="mt-3 w-full bg-forest text-paper font-bold text-[20px] rounded-2xl py-4 min-h-[60px] shadow-[0_4px_0_#083D27]">
+              className="w-full bg-forest text-white font-bold text-[18px] leading-[1.28] rounded-[18px] px-4 py-[14px] min-h-[56px]">
               మనవడితో మాట్లాడండి · TALK
             </button>
             </div>
           </div>
         )}
         {elderView === "approve" && chapterToDecide && (
-          <div className="overflow-y-auto">
+          <div key="elder-approve" className="flex-1 min-h-0 flex flex-col ak-page-in">
+            <div className="ak-scroll">
             <BorderBand compact />
-            <div className="pt-6 flex items-end justify-center gap-5">
-              <CartoonAvatar role="ammamma" size={112} smile />
-              <CartoonAvatar role="grandchild" size={92} smile />
+            <div className="pt-2 px-5 flex items-center justify-center gap-4">
+              <CartoonAvatar role="ammamma" size={130} smile />
+              <CartoonAvatar role="grandchild" size={100} smile />
             </div>
-            <div className="px-7 py-7">
-              <h2 lang="te" className="text-[28px] font-bold leading-snug">మీ కథ సిద్ధంగా ఉంది</h2>
-              <p className="text-muted text-[17px] leading-relaxed mt-2">
+            <div className="px-5 pt-[26px] pb-6 flex flex-col gap-[26px]">
+              <h2 lang="te" className="text-[28px] font-extrabold leading-[1.42] text-maroon">మీ కథ సిద్ధంగా ఉంది</h2>
+              <p className="text-muted text-[16px] font-medium leading-[1.42]">
                 Your story chapter is ready.<br />
                 <b className="text-ink">{chapterToDecide.title}</b> · <span lang="te">{chapterToDecide.titleTelugu}</span> · మీ గొంతుతోనే
               </p>
-              <div className="flex flex-col gap-3 mt-5">
+              <div className="flex flex-col gap-4">
                 {chapterToDecide.msgIds.map((id) => state.messages.find((m) => m.id === id)).filter(Boolean).map((m) => (
-                  <div key={m!.id} className="bg-surface border border-line rounded-2xl px-4 py-3">
-                    <span lang={m!.language === "telugu" ? "te" : "en"} className="font-semibold text-[16.5px] leading-relaxed block">{m!.transcript}</span>
-                    <span className="text-muted text-[14.5px]">{m!.translation}</span>
+                  <div key={m!.id} className="bg-white rounded-[22px] px-[18px] py-5 flex flex-col gap-4">
+                    <span lang={m!.language === "telugu" ? "te" : "en"} className="font-bold text-[18px] leading-[1.42] block">{m!.transcript}</span>
+                    <span className="text-muted text-[16px] font-medium leading-[1.42]">{m!.translation}</span>
                   </div>
                 ))}
               </div>
-              <p lang="te" className="text-[20px] font-bold mt-8">ఈ కథను అందరితో పంచుకోవాలా?</p>
-              <div className="flex gap-3 mt-3">
-                <button onClick={() => decideChapter(chapterToDecide, true)}
-                  className="flex-1 bg-forest text-paper font-bold text-[20px] rounded-2xl py-4 min-h-[60px] shadow-[0_4px_0_#083D27]" lang="te">
-                  అవును · YES, SHARE
-                </button>
-                <button onClick={() => decideChapter(chapterToDecide, false)}
-                  className="flex-1 bg-paper text-teal font-bold text-[20px] rounded-2xl py-4 min-h-[60px] border-2 border-line shadow-[0_4px_0_#EAD9BE]" lang="te">
-                  వద్దు · NO
-                </button>
-              </div>
-              <p lang="te" className="text-muted text-[16px] mt-2">వద్దు అంటే కథ మన మధ్యే ఉంటుంది · No keeps it between you two.</p>
-              <p className="text-center text-muted text-[16px] leading-relaxed mt-5">
+              <p className="text-center text-muted text-[16px] font-medium leading-[1.42]">
                 మీరు ఒప్పుకుంటేనే పంచుకుంటాము.<br />Shared only if you agree.
               </p>
             </div>
+            </div>
+            {/* Decision stays visible: she never has to scroll to find it. */}
+            <div className="shrink-0 border-t border-line/60 bg-paper px-5 pt-3 pb-[calc(12px+var(--ak-safe-bottom))]">
+              <p lang="te" className="text-[20px] font-extrabold leading-[1.42] mb-2.5">ఈ కథను అందరితో పంచుకోవాలా?</p>
+              <div className="flex flex-wrap gap-3">
+                <button onClick={() => decideChapter(chapterToDecide, true)}
+                  className="flex-1 min-w-[140px] bg-forest text-white font-bold text-[18px] leading-[1.28] rounded-[18px] px-4 py-[14px] min-h-[56px]" lang="te">
+                  అవును · YES, SHARE
+                </button>
+                <button onClick={() => decideChapter(chapterToDecide, false)}
+                  className="flex-1 min-w-[140px] bg-white text-forest font-bold text-[18px] leading-[1.28] rounded-[18px] px-4 py-[14px] min-h-[56px] border-2 border-forest" lang="te">
+                  వద్దు · NO
+                </button>
+              </div>
+              <p lang="te" className="text-muted text-[15px] font-medium leading-[1.42] mt-2">వద్దు అంటే కథ మన మధ్యే ఉంటుంది · No keeps it between you two.</p>
+            </div>
           </div>
         )}
-        {live !== true && (
-          <button onClick={() => setRole("grandchild")}
-            className="absolute top-[118px] left-2 text-[11px] font-bold bg-surface/90 border border-line rounded-full px-3 min-h-[44px] inline-flex items-center gap-1 text-muted z-10">
-            <ArrowsLeftRight size={12} weight="bold" /> Demo: switch view
-          </button>
-        )}
-        {toastEl}
+        {toastEl("elder")}
       </div>
     );
   }
 
+  /* Real-state counts for the laptop side panel / sidebar summary.
+     No streak/XP/freeze here: those are seeded, so showing them in the
+     shell would be mock stats. Words learnt starts at a true zero. */
+  const voiceNoteCount = state.messages.filter((m) => m.kind === "voice" && !m.isSample).length;
+  const sidePanel = (
+    <aside className="ak-sidepanel" aria-label="Your katha so far">
+      <section className="bg-white rounded-[22px] px-[18px] py-5">
+        <h2 className="text-[20px] font-extrabold text-maroon leading-[1.42]">Your katha so far</h2>
+        <dl className="mt-3 flex flex-col gap-2.5 text-[15px] font-medium">
+          <div className="flex items-baseline justify-between gap-3">
+            <dt className="text-muted">Words learnt</dt>
+            <dd className="font-extrabold text-[18px]">{state.words.length}</dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-3">
+            <dt className="text-muted">Voice notes</dt>
+            <dd className="font-extrabold text-[18px]">{voiceNoteCount}</dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-3">
+            <dt className="text-muted">Story chapters</dt>
+            <dd className="font-extrabold text-[18px]">{state.chapters.length}</dd>
+          </div>
+          <div className="flex items-baseline justify-between gap-3">
+            <dt className="text-muted">Sharing</dt>
+            <dd className="font-extrabold text-[15px]">{state.sharing ? "On · Ammamma approved" : "Off · private"}</dd>
+          </div>
+        </dl>
+        {state.words.length === 0 && (
+          <p className="text-muted text-[14px] font-medium mt-3 leading-[1.42]">
+            No words learnt yet. Open a lesson from one of Ammamma&apos;s voice notes to start.
+          </p>
+        )}
+      </section>
+
+      {threadsReady.length > 0 && (
+        <section className="bg-peach rounded-[22px] px-[18px] py-5">
+          <h3 className="font-extrabold text-[17px] leading-[1.42]">A chapter is ready to grow</h3>
+          <p className="text-[14px] font-medium mt-1 leading-[1.42]">
+            “{threadsReady[0].thread}” has {threadsReady[0].count} voice notes.
+          </p>
+          <button onClick={() => selectTab("stories")}
+            className="mt-3 bg-forest text-white font-bold rounded-[24px] px-[14px] min-h-[44px] text-[15px]">
+            Open Stories
+          </button>
+        </section>
+      )}
+
+      <section className="bg-white rounded-[22px] px-[18px] py-5">
+        <h3 className="font-extrabold text-[17px] leading-[1.42]">How this works</h3>
+        <ol className="mt-2 flex flex-col gap-2 text-[14px] font-medium text-muted leading-[1.42] list-none">
+          <li><b className="text-ink">1.</b> Ammamma sends a voice note in Telugu.</li>
+          <li><b className="text-ink">2.</b> You hear it, read it, and learn one word from it.</li>
+          <li><b className="text-ink">3.</b> Voice notes grow into story chapters she approves.</li>
+        </ol>
+        <button onClick={() => selectTab("learn")}
+          className="mt-3 bg-palegreen text-forest font-bold rounded-[24px] px-[14px] min-h-[44px] text-[15px]">
+          Go to Learn
+        </button>
+      </section>
+
+      {/* Coordinator mount: components/bot (help bot) goes here on wide
+          screens, and as a floating button above the bottom nav on phone.
+          Do not import yet; integration is done centrally. */}
+    </aside>
+  );
+
   return (
-    <div className="h-dvh flex bg-paper relative">
-      <aside className="hidden lg:flex w-[270px] shrink-0 flex-col border-r-2 border-line px-5 py-7">
-        <div className="text-[26px] font-bold text-maroon leading-tight px-2">Ammamma Katha</div>
-        <span className={`mt-2 mx-2 self-start text-[11px] font-bold rounded-full px-2.5 py-1 ${live ? "bg-teal text-paper" : "bg-[#F3C26B] text-maroon"}`}>
-          {live === null ? "…" : live ? "LIVE · Sarvam APIs" : "DEMO MODE"}
-        </span>
-        <nav className="mt-6 flex flex-col gap-2">
+    <div className="ak-app">
+      <Walkthrough onDone={() => selectTab("chat")} onStepChange={(step) => { if (step.id === "katha") selectTab("stories"); else if (step.id === "lesson") selectTab("learn"); else selectTab("chat"); }} />
+      {/* Tablet icon rail (768-1023) / laptop sidebar (>=1024).
+          Hidden on phone, where the bottom nav below is used instead. */}
+      <aside className="ak-sidebar">
+        <div className="ak-brand-full text-[28px] font-extrabold text-maroon leading-[1.42] px-2">Ammamma Katha</div>
+        <div className="ak-brand-short text-[24px] font-extrabold text-maroon leading-[1.42] text-center" aria-hidden>AK</div>
+        <span className="ak-sidebar-extra mt-2 mx-2 self-start inline-flex items-center"><LiveBindi live={live} /></span>
+        <nav className="mt-6 flex flex-col gap-2" aria-label="Main">
           {TABS.map((t) => (
-            <button key={t.id} onClick={() => setTab(t.id)}
-              className={`flex items-center gap-3.5 px-4 py-3.5 rounded-2xl border-2 text-left font-bold text-[17px] ${
-                tab === t.id ? "bg-[#FBEFD2] border-[#E9C98A] text-maroon" : "border-transparent text-[#B9A58C]"}`}>
-              <t.icon size={27} weight="fill" /> {t.label}
+            <button key={t.id} onClick={() => selectTab(t.id)}
+              aria-current={tab === t.id ? "page" : undefined}
+              data-active={tab === t.id}
+              className="ak-nav-btn">
+              <t.icon size={24} weight="fill" /> <span>{t.label}</span>
             </button>
           ))}
         </nav>
-        <div className="mt-8 px-2 font-bold text-[#B97A14] inline-flex items-center gap-2">
-          <Flame size={23} weight="fill" /> {streak}-day streak
+        {/* Real state only: words actually learnt (true zero at start).
+            Streak/XP/freeze are seeded, so they are not shown in the shell. */}
+        <div className="ak-sidebar-extra mt-8 px-2">
+          <div className="font-extrabold text-[16px] text-forest">
+            {state.words.length} {state.words.length === 1 ? "word" : "words"} learnt
+          </div>
+          <p className="text-muted text-[14px] font-medium mt-1 leading-[1.42]">
+            {state.words.length === 0
+              ? "Learn your first word from a voice note."
+              : "From Ammamma's own voice notes."}
+          </p>
         </div>
-        <p className="px-2 text-muted text-[14px] mt-1">Learning only · {state.freeze} freeze days</p>
         {live !== true && (
-          <button onClick={() => setRole("ammamma")} className="mt-auto px-2 text-left text-muted text-[14px] font-semibold inline-flex items-center gap-1.5 min-h-[44px]">
-            <ArrowsLeftRight size={15} weight="bold" /> Demo mode · Switch to Ammamma view
+          <button onClick={() => setRole("ammamma")} aria-label="Switch to Ammamma view" className="mt-auto px-2 text-left text-muted text-[14px] font-bold inline-flex items-center justify-center lg:justify-start gap-1.5 min-h-[44px]">
+            <ArrowsLeftRight size={15} weight="bold" />
+            <span className="ak-sidebar-extra">Switch view</span>
           </button>
         )}
       </aside>
 
-      <main className="flex-1 min-w-0 flex flex-col">
-        <div className="flex-1 min-h-0 overflow-y-auto">
-          {tab === "chat" && (
-            <div className="h-full max-w-[680px] mx-auto w-full">
+      <main className="ak-main">
+        <div className="ak-stage">
+        <div className="ak-content">
+        {/* Chat owns its message scroller + composer, so its wrapper must
+            not scroll; other tabs get the single ak-scroll region. */}
+        <div key={tab}
+          className={`${tab === "chat" ? "ak-no-scroll" : "ak-scroll"} ${tabDir === "right" ? "ak-tab-in-right" : "ak-tab-in-left"}`}>
+          {tab === "chat" && mode === "ai" && (
+            <div className="ak-chat-wrap flex flex-col min-h-0 overflow-hidden">
+              <AiAmmammaChat onBack={() => setMode("family")} onLesson={(data) => setLesson({ data })} />
+            </div>
+          )}
+          {tab === "chat" && mode === "family" && (
+            <div className="ak-chat-wrap flex flex-col min-h-0 overflow-hidden">
+              <div className="ak-daily-wrap px-4 pt-2 shrink-0"><DailyPrompt compact audience="grandchild" onAnswerVoice={() => showToast("Tap the mic below and answer in your voice")} /><button onClick={() => setMode("ai")} className="mt-0.5 -ml-2 inline-flex min-h-[44px] items-center px-2 text-[14px] font-extrabold text-maroon underline underline-offset-2" aria-label="Chat with AI Ammamma, an AI character">No Ammamma to talk to? Try AI Ammamma</button></div>
               <ChatScreen messages={state.messages} live={live} banner={banner} dropKey={dropKey}
                 onSendVoice={(blob, dur, thread, quote) => sendVoice(blob, dur, thread, quote)}
                 onSendText={(text, thread, quote) => sendText(text, thread, quote)}
                 handlers={handlers}
                 onSwitchView={() => setRole("ammamma")}
-                onSafety={() => setTab("safety")} />
+                onSafety={() => selectTab("safety")} />
             </div>
           )}
           {tab === "learn" && (
             <LearnTab xp={state.xp} streak={streak} freeze={state.freeze} words={state.words}
               learnDays={state.learnDays} freezeUsedDays={state.freezeUsedDays}
-              onLesson={(data) => setLesson({ data })} />
+              onLesson={(data) => setLesson({ data })}
+              onLetterPracticed={() => {
+                const today = dayKey(new Date());
+                setState((s) => {
+                  const days = s.learnDays.includes(today) ? s.learnDays : [...s.learnDays, today];
+                  const ns = computeStreak(days, s.freezeUsedDays);
+                  return { ...s, xp: s.xp + 5, learnDays: days,
+                    freeze: ns > 0 && ns % 3 === 0 && !s.learnDays.includes(today) ? Math.min(2, s.freeze + 1) : s.freeze };
+                });
+                showToast("+5 XP · Letter practiced");
+              }} />
           )}
           {tab === "stories" && (
             <KathaTab chapters={state.chapters} messages={state.messages}
               threadsReady={threadsReady}
               onMakeChapter={makeChapter}
               onAskAmmamma={askAmmamma}
-              onAppVoiceReady={(id, audioId) => patchMsg(id, { appVoiceAudioId: audioId })} />
+              onOpenChat={() => selectTab("chat")} onAppVoiceReady={(id, audioId) => patchMsg(id, { appVoiceAudioId: audioId })} />
           )}
           {tab === "safety" && (
             <SafetyScreen
@@ -533,7 +744,7 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
                   showToast("Sharing off. Chapters are private again.");
                 } else {
                   showToast("Only Ammamma can turn sharing on — ask her in Stories.");
-                  setTab("stories");
+                  selectTab("stories");
                 }
               }}
               onDeleteAll={() => {
@@ -546,21 +757,26 @@ export function AppShell({ initialRole }: { initialRole: Role }) {
                 clearState();
                 void clearAudio();
                 setState(seedState(role));
-                showToast("Demo reset");
+                showToast("Reset to the sample story");
               }} />
           )}
         </div>
-        <nav className="lg:hidden flex gap-1.5 bg-surface border-t-2 border-line px-3.5 pt-2 pb-4 shrink-0">
+        </div>
+        {sidePanel}
+        </div>
+        {/* Phone bottom nav (<768 only; rail/sidebar take over above). */}
+        <nav className="ak-bottom-nav" aria-label="Main">
           {TABS.map((t) => (
-            <button key={t.id} onClick={() => setTab(t.id)}
-              className={`flex-1 text-center py-2 min-h-[56px] rounded-[14px] ${tab === t.id ? "bg-[#FBE3C2]" : ""}`}>
-              <t.icon size={27} weight="fill" color={tab === t.id ? "#7B2D26" : "#B9A58C"} className="mx-auto" />
-              <div className={`text-[12px] font-bold ${tab === t.id ? "text-maroon" : "text-[#B9A58C]"}`}>{t.label}</div>
+            <button key={t.id} data-tour={t.id === "learn" ? "lesson" : t.id === "stories" ? "katha" : undefined} onClick={() => selectTab(t.id)} aria-current={tab === t.id ? "page" : undefined}
+              data-active={tab === t.id}
+              className="ak-bottom-nav-btn">
+              <t.icon size={24} weight={tab === t.id ? "bold" : "regular"} color={tab === t.id ? "#14523b" : "#4f5b55"} />
+              <span className={`text-[14px] leading-[1.28] ${tab === t.id ? "font-extrabold text-forest" : "font-semibold text-muted"}`}>{t.label}</span>
             </button>
           ))}
         </nav>
-      </main>
-      {toastEl}
+              </main>
+      {toastEl(tab === "chat" ? "above-composer" : "")}
     </div>
   );
 }

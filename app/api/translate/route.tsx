@@ -29,7 +29,21 @@ export async function POST(request: Request) {
 
   if (!text.trim()) return NextResponse.json({ translatedText: "" });
   if (!apiKey) {
-    return NextResponse.json({ demo: true, translatedText: DEMO[text.trim()] ?? text });
+    let out = DEMO[text.trim()];
+    if (!out) {
+      // Offline fallback: swap known words so the other language is visible
+      // in the bubble instead of echoing the sender's text back.
+      const WORDS: Record<string, string> = {
+        Sunday: "ఆదివారం", Monday: "సోమవారం", house: "ఇల్లు", home: "ఇల్లు",
+        rain: "వర్షం", dal: "పప్పు", rice: "అన్నం", bowl: "గిన్నె",
+        tree: "చెట్టు", lamp: "దీపం", story: "కథ", Ammamma: "అమ్మమ్మా",
+        "ఆదివారం": "Sunday", "ఇల్లు": "house", "వర్షం": "rain", "పప్పు": "dal",
+      };
+      const keys = Object.keys(WORDS).sort((a, b) => b.length - a.length);
+      out = text.replace(new RegExp(keys.join("|"), "g"), (m) => WORDS[m] ?? m);
+      if (out === text) out = target.startsWith("te") ? `${text} (అమ్మమ్మ కోసం)` : `${text} (for you)`;
+    }
+    return NextResponse.json({ demo: true, translatedText: out });
   }
 
   const parts: string[] = [];

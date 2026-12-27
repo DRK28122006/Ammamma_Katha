@@ -1,80 +1,97 @@
 "use client";
 
+import { useState } from "react";
 import type { Chapter, Message } from "../../lib/persistence";
 import { ChatMessages, type BubbleHandlers } from "../chat/ChatMessages";
 import { ChatInput } from "../chat/ChatInput";
-import { BorderBand, CartoonAvatar } from "../design/Identity";
+import { BorderBand, CartoonAvatar, LiveBindi, SwitchViewButton } from "../design/Identity";
 
-export function ElderChat({ messages, pendingChapter, banner, dropKey = 0, onSendVoice, handlers, onHelp, onApproveChapter, onDecideChapter }: {
+export function ElderChat({ messages, pendingChapter, banner, dropKey = 0, live, onSendVoice, onSendText, handlers, onHelp, onApproveChapter, onDecideChapter, onSwitchView }: {
   messages: Message[];
   pendingChapter: Chapter | null;
   banner: string;
   dropKey?: number;
-  onSendVoice: (blob: Blob | null, durationSec: number) => void;
+  /**
+   * Live/demo state for the tiny bindi dot. Optional: when omitted it is
+   * inferred from onSwitchView (the demo switch is only offered in demo
+   * mode), but passing the real value is preferred.
+   */
+  live?: boolean | null;
+  /** Third argument is the quoted message when she replies to one. */
+  onSendVoice: (blob: Blob | null, durationSec: number, quote?: Message | null) => void;
+  /** Optional typed fallback under the big mic; omit to keep voice-only. */
+  onSendText?: (text: string, quote?: Message | null) => void;
   handlers: BubbleHandlers;
   onHelp: () => void;
   onApproveChapter: (chapter: Chapter) => void;
   onDecideChapter?: (chapter: Chapter, share: boolean) => void;
+  onSwitchView?: () => void;
 }) {
-  // Elder lesson card: newest grandchild note with an unfinished lesson.
-  const lessonMsg = [...messages].reverse().find(
-    (m) => m.sender === "grandchild" && m.lesson && !m.lessonDone,
-  );
+  const [quote, setQuote] = useState<Message | null>(null);
+  const bindiLive = live !== undefined ? live : (onSwitchView ? false : true);
+
   return (
-    <div className="flex flex-col h-full bg-[#F7EDD8]">
+    <div className="flex flex-col flex-1 min-h-0">
       <BorderBand dropKey={dropKey} compact />
-      <header className="bg-maroon text-paper px-5 py-3.5 flex items-center gap-3.5 shrink-0">
-        <CartoonAvatar role="grandchild" size={56} />
-        <div className="flex-1">
-          <div lang="te" className="text-[25px] font-bold leading-tight">మనవడు</div>
-          <div className="text-[14px] opacity-85">Grandson</div>
+      <header className="ak-chat-header px-[12px] sm:px-[20px] pt-[8px] pb-[4px] flex items-center gap-[6px] sm:gap-[8px] shrink-0 min-w-0">
+        <span className="rounded-full bg-appvoice p-0.5 ring-2 ring-indigo/30 shrink-0">
+          <CartoonAvatar role="grandchild" size={48} />
+        </span>
+        <div className="flex-1 min-w-0">
+          <div lang="te" className="truncate text-[24px] sm:text-[28px] font-extrabold leading-[1.42] text-maroon">మనవడు</div>
+          <div className="text-[14px] font-medium text-ink leading-[1.42]">Grandson</div>
         </div>
         <button onClick={onHelp} aria-label="సహాయం · Help, plays spoken Telugu instructions"
-          className="bg-[#F3C26B] text-maroon font-bold rounded-full px-5 min-h-[52px] text-[16px]">
+          className="bg-peach text-ink font-bold rounded-[24px] px-[10px] sm:px-[14px] py-2 min-h-[44px] text-[15px] sm:text-[16px] shrink-0 transition hover:brightness-95 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-maroon/50">
           సహాయం · Help
         </button>
       </header>
       {banner && (
-        <div className="bg-[#FBE7E2] text-geru font-semibold text-[15px] px-4 py-2 text-center">{banner}</div>
+        <div className="bg-peach text-maroon font-bold text-[16px] px-[20px] py-2.5 text-center mx-[20px] mt-3 rounded-[18px]">{banner}</div>
       )}
-      <div className="flex-1 overflow-y-auto px-4 py-4">
-        <ChatMessages messages={messages} viewer="ammamma" handlers={handlers} />
+      <div className="flex-1 min-h-0 overflow-y-auto px-[20px] py-4">
+        <ChatMessages messages={messages} viewer="ammamma"
+          handlers={{ ...handlers, onReply: (m) => setQuote(m) }} />
         {pendingChapter && (
-          <div className="bg-surface border-2 border-[#E9C98A] rounded-[18px] p-5 mt-4">
-            <div lang="te" className="text-[24px] font-bold leading-relaxed">మీ కథ సిద్ధంగా ఉంది</div>
-            <p className="text-muted text-[17px] leading-relaxed mt-1">
+          <div className="bg-white rounded-[22px] px-[18px] py-5 mt-4">
+            <div lang="te" className="text-[22px] font-extrabold leading-[1.42]">మీ కథ సిద్ధంగా ఉంది</div>
+            <p className="text-muted text-[16px] font-medium leading-[1.42] mt-1">
               <b className="text-ink">{pendingChapter.title}</b> · <span lang="te">{pendingChapter.titleTelugu}</span><br />
               <span lang="te">ఈ కథను అందరితో పంచుకోవాలా?</span> · Shall we share it?
             </p>
             <div className="flex gap-3 mt-4">
               <button onClick={() => onDecideChapter?.(pendingChapter, true)}
-                className="flex-1 bg-forest text-paper font-bold text-[20px] rounded-2xl py-4 min-h-[60px] shadow-[0_4px_0_#083D27]" lang="te">
+                className="flex-1 bg-forest text-white font-bold text-[18px] rounded-[18px] px-4 py-[14px] min-h-[56px] transition hover:brightness-110 active:scale-[0.98]" lang="te">
                 అవును · YES
               </button>
               <button onClick={() => onDecideChapter?.(pendingChapter, false)}
-                className="flex-1 bg-paper text-teal font-bold text-[20px] rounded-2xl py-4 min-h-[60px] border-2 border-line shadow-[0_4px_0_#EAD9BE]" lang="te">
+                className="flex-1 bg-white text-forest font-bold text-[18px] rounded-[18px] px-4 py-[14px] min-h-[56px] border-2 border-forest transition hover:bg-palegreen active:scale-[0.98]" lang="te">
                 వద్దు · NO
               </button>
             </div>
             <button onClick={() => onApproveChapter(pendingChapter)}
-              className="mt-3 w-full text-maroon font-bold text-[17px] rounded-2xl py-3 min-h-[52px] underline" lang="te">
+              className="mt-3 w-full text-maroon font-bold text-[18px] rounded-[18px] px-4 py-[14px] min-h-[56px] underline transition hover:bg-peach/50 active:scale-[0.98]" lang="te">
               ముందు కథ చూడండి · See the story first
             </button>
           </div>
         )}
-        {lessonMsg?.lesson && (
-          <div className="bg-[#FBEFD2] border-[1.5px] border-[#E9C98A] rounded-[18px] p-4 mt-4">
-            <div className="text-[14px] font-bold text-[#B97A14]" lang="te">కొత్త పదం · NEW WORD</div>
-            <div className="text-[34px] font-bold text-maroon mt-1">{lessonMsg.lesson.word}</div>
-            <p lang="te" className="text-[20px]">{lessonMsg.lesson.meaning} అంటే {lessonMsg.lesson.word}</p>
-            <button onClick={() => handlers.onLesson?.(lessonMsg)}
-              className="mt-3 w-full bg-forest text-paper font-bold text-[19px] rounded-2xl py-4 min-h-[60px] shadow-[0_4px_0_#083D27]" lang="te">
-              వినండి · LISTEN AND LEARN
-            </button>
-          </div>
+      </div>
+      {/* Bottom area: tiny red bindi carries live/demo state (words in its
+          title/aria), tiny uno-reverse demo switch beside it. */}
+      <div className="ak-bidi-row flex h-7 shrink-0 items-center justify-end gap-1.5 px-[20px]">
+        <LiveBindi live={bindiLive} />
+        {onSwitchView && (
+          <SwitchViewButton onClick={onSwitchView}
+            label="Switch to grandchild view" />
         )}
       </div>
-      <ChatInput role="ammamma" onSendVoice={onSendVoice} onSendText={() => undefined} />
+      <ChatInput role="ammamma"
+        allowText={!!onSendText}
+        quote={quote ? quote.transcript.slice(0, 70) : null}
+        quoteLabel={quote ? "జవాబు · Replying to మనవడు" : null}
+        onClearQuote={() => setQuote(null)}
+        onSendVoice={(blob, dur) => { onSendVoice(blob, dur, quote); setQuote(null); }}
+        onSendText={(text) => { onSendText?.(text, quote); setQuote(null); }} />
     </div>
   );
 }
