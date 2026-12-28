@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { Chapter, Message } from "../../lib/persistence";
 import { ChatMessages, type BubbleHandlers } from "../chat/ChatMessages";
 import { ChatInput } from "../chat/ChatInput";
 import { BorderBand, CartoonAvatar, LiveBindi, SwitchViewButton } from "../design/Identity";
+import { DailyPrompt } from "../onboarding/DailyPrompt";
 
 export function ElderChat({ messages, pendingChapter, banner, dropKey = 0, live, onSendVoice, onSendText, handlers, onHelp, onApproveChapter, onDecideChapter, onSwitchView }: {
   messages: Message[];
@@ -28,30 +29,41 @@ export function ElderChat({ messages, pendingChapter, banner, dropKey = 0, live,
   onSwitchView?: () => void;
 }) {
   const [quote, setQuote] = useState<Message | null>(null);
+  const [askToday, setAskToday] = useState(false);
+  const onReply = useCallback((m: Message) => setQuote(m), []);
+  const stableHandlers = useMemo(() => ({ ...handlers, onReply }), [handlers, onReply]);
   const bindiLive = live !== undefined ? live : (onSwitchView ? false : true);
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
       <BorderBand dropKey={dropKey} compact />
-      <header className="ak-chat-header px-[12px] sm:px-[20px] pt-[8px] pb-[4px] flex items-center gap-[6px] sm:gap-[8px] shrink-0 min-w-0">
+      <header className="ak-chat-header px-4 sm:px-5 pt-1.5 pb-1 flex items-center gap-2 shrink-0 min-w-0">
         <span className="rounded-full bg-appvoice p-0.5 ring-2 ring-indigo/30 shrink-0">
-          <CartoonAvatar role="grandchild" size={48} />
+          <CartoonAvatar role="grandchild" size={44} />
         </span>
         <div className="flex-1 min-w-0">
-          <div lang="te" className="truncate text-[24px] sm:text-[28px] font-extrabold leading-[1.42] text-maroon">మనవడు</div>
-          <div className="text-[14px] font-medium text-ink leading-[1.42]">Grandson</div>
+          <div lang="te" className="truncate text-[23px] sm:text-[25px] font-extrabold leading-[1.25] text-maroon">మనవడు</div>
+          <div className="ak-header-sub text-[15px] font-medium text-ink leading-[1.3]">Grandson</div>
         </div>
         <button onClick={onHelp} aria-label="సహాయం · Help, plays spoken Telugu instructions"
-          className="bg-peach text-ink font-bold rounded-[24px] px-[10px] sm:px-[14px] py-2 min-h-[44px] text-[15px] sm:text-[16px] shrink-0 transition hover:brightness-95 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-maroon/50">
+          className="bg-peach text-ink font-bold rounded-[24px] px-[10px] sm:px-[14px] py-2 min-h-[56px] text-[17px] shrink-0 transition hover:brightness-95 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-maroon/50">
           సహాయం · Help
         </button>
       </header>
-      {banner && (
-        <div className="bg-peach text-maroon font-bold text-[16px] px-[20px] py-2.5 text-center mx-[20px] mt-3 rounded-[18px]">{banner}</div>
+      <div className="ak-daily-wrap shrink-0 px-4 sm:px-5 pt-1">
+        <DailyPrompt compact audience="ammamma" onAnswerVoice={() => setAskToday(true)} />
+      </div>
+      {askToday && (
+        <p className="mx-4 sm:mx-5 mt-2 rounded-[16px] bg-peach px-4 py-2.5 text-center text-[16px] font-extrabold text-maroon" role="status" lang="te">
+          కింద పెద్ద మైక్ నొక్కి చెప్పండి · Tap the big mic below and tell your story
+        </p>
       )}
-      <div className="flex-1 min-h-0 overflow-y-auto px-[20px] py-4">
+      {banner && (
+        <div className="bg-peach text-maroon font-bold text-[16px] px-4 py-2 text-center mx-4 sm:mx-5 mt-2 rounded-[16px]">{banner}</div>
+      )}
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 pt-3 pb-6 [scroll-padding-bottom:32px]">
         <ChatMessages messages={messages} viewer="ammamma"
-          handlers={{ ...handlers, onReply: (m) => setQuote(m) }} />
+          handlers={stableHandlers} />
         {pendingChapter && (
           <div className="bg-white rounded-[22px] px-[18px] py-5 mt-4">
             <div lang="te" className="text-[22px] font-extrabold leading-[1.42]">మీ కథ సిద్ధంగా ఉంది</div>
@@ -78,11 +90,11 @@ export function ElderChat({ messages, pendingChapter, banner, dropKey = 0, live,
       </div>
       {/* Bottom area: tiny red bindi carries live/demo state (words in its
           title/aria), tiny uno-reverse demo switch beside it. */}
-      <div className="ak-bidi-row flex h-7 shrink-0 items-center justify-end gap-1.5 px-[20px]">
-        <LiveBindi live={bindiLive} />
+      <div className="ak-bidi-row flex min-h-[56px] shrink-0 flex-wrap items-center justify-end gap-1.5 px-4 sm:px-5 py-0.5">
+        <LiveBindi live={bindiLive} showLabel />
         {onSwitchView && (
-          <SwitchViewButton onClick={onSwitchView}
-            label="Switch to grandchild view" />
+          <SwitchViewButton onClick={() => { if (window.confirm("మనవడి తెరకు మారాలా? · Switch to grandchild view?")) onSwitchView(); }}
+            label="Switch to grandchild view" text="మనవడి వైపు · Grandchild view" />
         )}
       </div>
       <ChatInput role="ammamma"

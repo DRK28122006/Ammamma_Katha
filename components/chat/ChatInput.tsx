@@ -53,7 +53,7 @@ export function ChatInput({ role, onSendVoice, onSendText, quote, quoteLabel, on
     if (!p || rec.state !== "recording") return;
     const dist = Math.hypot(e.clientX - p.x, e.clientY - p.y);
     if (Date.now() - p.at > 350) p.hold = true;
-    setSlideCancel(p.hold && dist > 80);
+    setSlideCancel(!elder && p.hold && dist > 80);
   }
   function micUp() {
     const p = pressRef.current;
@@ -66,7 +66,7 @@ export function ChatInput({ role, onSendVoice, onSendText, quote, quoteLabel, on
       rec.cancel();
       return;
     }
-    if (heldMs > 450 && rec.state === "recording") {
+    if (!elder && heldMs > 450 && rec.state === "recording") {
       // Hold-to-record: release sends.
       autoSendRef.current = true;
       rec.stop();
@@ -79,7 +79,7 @@ export function ChatInput({ role, onSendVoice, onSendText, quote, quoteLabel, on
   if (rec.state === "recording" || rec.state === "review") {
     const review = rec.state === "review" ? rec.review : null;
     return (
-      <div className="bg-white rounded-t-[22px] px-[20px] py-5 text-center shrink-0 mx-0">
+      <div className="bg-white rounded-t-[22px] px-4 sm:px-5 py-4 text-center shrink-0 mx-0">
         <div className="relative w-[76px] h-[76px] mx-auto flex items-center justify-center">
           <span aria-hidden className="ak-rec-ring absolute inset-0 rounded-full border-4 border-maroon/50"
             style={{ transform: `scale(${1 + level * 0.45})`, opacity: 0.35 + level * 0.65 }} />
@@ -106,12 +106,12 @@ export function ChatInput({ role, onSendVoice, onSendText, quote, quoteLabel, on
         {review && (
           <div className="flex items-center justify-center gap-5 mt-3">
             <button onClick={() => void playBlob("review", review.blob)}
-              className="inline-flex items-center gap-2 font-bold text-maroon min-h-[48px]">
+              className="inline-flex items-center gap-2 font-bold text-maroon min-h-[56px]">
               <span className="w-12 h-12 rounded-full bg-maroon text-white flex items-center justify-center"><Play size={20} weight="fill" /></span>
               {elder ? "వినండి" : "Play it back"}
             </button>
             <button onClick={() => { stopPlayback(); void rec.start(); }}
-              className="inline-flex items-center gap-1.5 font-bold text-forest min-h-[48px] px-2">
+              className="inline-flex items-center gap-1.5 font-bold text-forest min-h-[56px] px-2">
               <ArrowCounterClockwise size={19} weight="bold" /> {elder ? "మళ్లీ చెప్పండి" : "Re-record"}
             </button>
           </div>
@@ -151,7 +151,7 @@ export function ChatInput({ role, onSendVoice, onSendText, quote, quoteLabel, on
       : "";
 
   const micButton = (size: number, icon: number) => (
-    <button
+    <button data-tour="mic"
       onPointerDown={micDown} onPointerMove={micMove} onPointerUp={micUp} onPointerCancel={micUp}
       onContextMenu={(e) => e.preventDefault()}
       aria-label={elder ? "మాట్లాడండి · Hold or tap and speak" : "Hold or tap to speak"}
@@ -166,7 +166,7 @@ export function ChatInput({ role, onSendVoice, onSendText, quote, quoteLabel, on
     // message right above it so she knows what she is answering; typing is
     // only a small fallback (allowText), never competing with the mic.
     return (
-      <div className="text-center pt-3 pb-2 shrink-0 px-[20px]">
+      <div className="text-center pt-1 pb-[calc(8px+var(--ak-safe-bottom,0px))] shrink-0 px-4 sm:px-5">
         {quote && (
           <div className="mb-3 flex items-center gap-2 rounded-[16px] border-l-4 border-forest bg-white px-4 py-2.5 text-left">
             <span className="min-w-0 flex-1">
@@ -174,7 +174,7 @@ export function ChatInput({ role, onSendVoice, onSendText, quote, quoteLabel, on
               <span className="block truncate text-[16px] font-medium text-muted">{quote}</span>
             </span>
             <button onClick={onClearQuote} aria-label="జవాబు వద్దు · Cancel reply"
-              className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-full text-maroon transition hover:bg-peach/60 active:scale-95">
+              className="flex min-h-[56px] min-w-[48px] items-center justify-center rounded-full text-maroon transition hover:bg-peach/60 active:scale-95">
               <X size={20} weight="bold" aria-hidden />
             </button>
           </div>
@@ -202,7 +202,7 @@ export function ChatInput({ role, onSendVoice, onSendText, quote, quoteLabel, on
               </button>
             </div>
             <button onClick={() => setTyping(false)}
-              className="mt-2 inline-flex min-h-[48px] items-center gap-2 rounded-[24px] px-4 text-[16px] font-bold text-maroon transition hover:bg-white active:scale-95">
+              className="mt-2 inline-flex min-h-[56px] items-center gap-2 rounded-[24px] px-4 text-[16px] font-bold text-maroon transition hover:bg-white active:scale-95">
               <Microphone size={20} weight="fill" aria-hidden />
               <span lang="te">మాట్లాడటం మంచిది · Speaking is easier</span>
             </button>
@@ -211,15 +211,15 @@ export function ChatInput({ role, onSendVoice, onSendText, quote, quoteLabel, on
           <>
             <span className="relative inline-flex">
               <span aria-hidden className="absolute inset-0 animate-pulse rounded-full bg-maroon/15 scale-110" />
-              <span className="relative">{micButton(128, 54)}</span>
+              <span className="relative">{micButton(96, 42)}</span>
             </span>
-            <div className="font-extrabold text-[24px] leading-[1.42] mt-3" lang="te">
+            <div className="font-extrabold text-[20px] leading-[1.3] mt-1.5" lang="te">
               {quote ? "జవాబు చెప్పండి · Tap and reply" : "మాట్లాడండి · Tap and speak"}
             </div>
             <div className="text-muted text-[15px] font-medium mt-0.5">పట్టుకుని మాట్లాడినా సరే · Holding works too</div>
             {allowText && (
               <button onClick={() => setTyping(true)}
-                className="mt-1.5 inline-flex min-h-[44px] items-center gap-1.5 rounded-[24px] px-3 text-[14px] font-bold text-muted transition hover:bg-white hover:text-ink active:scale-95">
+                className="mt-1.5 inline-flex min-h-[56px] items-center gap-1.5 rounded-[24px] px-3 text-[14px] font-bold text-muted transition hover:bg-white hover:text-ink active:scale-95">
                 <Keyboard size={17} weight="bold" aria-hidden />
                 <span lang="te">రాయాలంటే · Type instead</span>
               </button>
@@ -234,41 +234,41 @@ export function ChatInput({ role, onSendVoice, onSendText, quote, quoteLabel, on
   return (
     <div className="shrink-0">
       {notice && (
-        <div className="px-[20px] pb-1.5 flex items-center gap-3 flex-wrap">
+        <div className="px-4 sm:px-5 pb-1.5 flex items-center gap-3 flex-wrap">
           <p className="text-maroon font-bold text-[14px]">{notice}</p>
           {rec.state === "denied" && (
             <button onClick={() => { onSendVoice(null, 5); rec.reset(); }}
-              className="text-[14px] font-bold bg-peach text-maroon rounded-[24px] px-[14px] min-h-[44px]">
+              className="text-[14px] font-bold bg-peach text-maroon rounded-[24px] px-[14px] min-h-[56px]">
               Send sample note
             </button>
           )}
         </div>
       )}
       {quote && (
-        <div className="mx-[20px] mb-1.5 flex items-center gap-2 bg-white border-l-4 border-maroon rounded-[16px] px-4 py-2 text-[14px] text-muted">
+        <div className="mx-4 sm:mx-5 mb-1.5 flex items-center gap-2 bg-white border-l-4 border-maroon rounded-[16px] px-4 py-2 text-[14px] text-muted">
           <span className="min-w-0 flex-1">
             {quoteLabel && <span className="block text-[13px] font-extrabold text-maroon">{quoteLabel}</span>}
             <span className="block truncate" lang="te">{quote}</span>
           </span>
-          <button onClick={onClearQuote} aria-label="Clear quoted reply" className="min-w-[44px] min-h-[44px] flex items-center justify-center -my-2">
+          <button onClick={onClearQuote} aria-label="Clear quoted reply" className="min-w-[44px] min-h-[56px] flex items-center justify-center -my-2">
             <X size={16} weight="bold" />
           </button>
         </div>
       )}
-      <div className="flex items-center gap-2 px-[20px] py-2">
-        <div className="flex-1 min-w-0 bg-white border-2 border-line rounded-[28px] flex items-center min-h-[56px] transition focus-within:border-forest">
+      <div className="flex items-center gap-2 px-4 sm:px-5 py-1.5">
+        <div className="flex-1 min-w-0 bg-white border-2 border-line rounded-full flex items-center min-h-[56px] transition focus-within:border-forest">
           <input aria-label="Message Ammamma" value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && hasText) { onSendText(text.trim()); setText(""); } }}
             placeholder="Message Ammamma…"
-            className="flex-1 bg-transparent px-[20px] py-[14px] min-h-[56px] outline-none text-[16px] font-medium placeholder:text-muted min-w-0" />
+            className="flex-1 bg-transparent px-4 py-3 min-h-[56px] outline-none text-[16px] font-medium placeholder:text-muted min-w-0" />
         </div>
         {hasText ? (
           <button aria-label="Send message"
             onClick={() => { onSendText(text.trim()); setText(""); }}
-            className="w-16 h-16 rounded-full bg-forest text-white flex items-center justify-center shrink-0 shadow-lg shadow-forest/25 transition hover:brightness-110 active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-forest/40">
+            className="w-14 h-14 rounded-full bg-forest text-white flex items-center justify-center shrink-0 shadow-lg shadow-forest/25 transition hover:brightness-110 active:scale-95 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-forest/40">
             <PaperPlaneTilt size={23} weight="fill" />
           </button>
-        ) : micButton(64, 28)}
+        ) : micButton(56, 26)}
       </div>
     </div>
   );

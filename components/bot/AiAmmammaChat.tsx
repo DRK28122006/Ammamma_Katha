@@ -62,9 +62,9 @@ interface Turn {
 
 const GREETING: BotReplyData = {
   telugu:
-    "నమస్కారం నాన్నా! నేను AI అమ్మమ్మను — నిజమైన మనిషిని కాదు, ఒక యాప్ పాత్రను. నీతో తెలుగు మాట్లాడి, చిన్న చిన్న కథలు చెబుతాను. ఈరోజు ఎలా ఉన్నావు?",
+    "నమస్కారం నాన్నా! నేను AI అమ్మమ్మను. ఈరోజు ఎలా ఉన్నావు?",
   english:
-    "Namaskaram, dear! I am AI Ammamma — not a real person, an app character. I will speak Telugu with you and tell you small stories. How are you today?",
+    "Namaskaram, dear! I am AI Ammamma — an app character, not a real person. How are you today?",
   word: { telugu: "కథ", transliteration: "katha", english: "story", options: ["Story", "Song", "Food"] },
 };
 
@@ -199,69 +199,68 @@ export function AiAmmammaChat({ onLesson, onBack, autoGreet = true, className = 
     <div className={`flex flex-col flex-1 min-h-0 bg-paper ${className}`}>
       <BorderBand compact />
       {/* Header: AI identity is the headline, not fine print. */}
-      <div className="flex items-center gap-3 px-[20px] pt-2 pb-3 max-w-[430px] mx-auto w-full shrink-0">
+      <div className="ak-chat-header flex items-center gap-2 px-4 sm:px-5 pt-1.5 pb-2 w-full shrink-0">
         {onBack && (
           <button onClick={onBack} aria-label="Back"
-            className="w-12 h-12 rounded-[24px] bg-white flex items-center justify-center shrink-0">
+            className="w-12 h-12 rounded-full bg-white flex items-center justify-center shrink-0">
             <CaretLeft size={22} weight="bold" color="#17231d" />
           </button>
         )}
         <span className="relative shrink-0">
-          <CartoonAvatar role="ammamma" size={52} smile />
-          <span className="absolute -bottom-1 -right-2 bg-indigo text-white text-[11px] font-extrabold rounded-full px-1.5 py-px leading-[1.28]">AI</span>
+          <CartoonAvatar role="ammamma" size={44} smile />
+          <span className="absolute -bottom-1 right-0 bg-indigo text-white text-[11px] font-extrabold rounded-full px-1.5 py-px leading-[1.28]">AI</span>
         </span>
-        <div className="min-w-0">
-          <p className="text-[20px] font-extrabold text-maroon leading-[1.28]">AI Ammamma</p>
-          <p className="text-[14px] font-semibold text-muted leading-[1.42]">
-            An AI grandmother character — not a real person
+        <div className="min-w-0 flex-1">
+          <p className="text-[19px] font-extrabold text-maroon leading-[1.25]">AI Ammamma</p>
+          <p className="ak-header-sub truncate text-[13px] font-semibold text-muted leading-[1.35]">
+            AI grandmother — not a real person
           </p>
         </div>
       </div>
-      <div className="mx-[20px] mb-2 max-w-[430px] lg:mx-auto w-auto lg:w-full bg-appvoice text-indigo rounded-[18px] px-4 py-2.5 flex gap-2 items-start shrink-0" role="note">
+      <div className="mx-4 sm:mx-5 mb-2 bg-appvoice text-indigo rounded-[16px] px-3.5 py-2.5 flex gap-2 items-start shrink-0" role="note">
         <Robot size={20} weight="bold" className="shrink-0 mt-0.5" aria-hidden />
         <p className="text-[14px] font-semibold leading-[1.42]">
-          For when there is no Ammamma to talk to. She speaks Telugu, teaches one
-          word at a time, and her voice is an AI app voice.
+          No Ammamma to talk to? She speaks Telugu and teaches one word at a time.
         </p>
       </div>
       {banner && (
-        <div className="bg-peach text-maroon font-bold text-[14px] leading-[1.42] px-[20px] py-2.5 text-center mx-[20px] mb-2 rounded-[18px] shrink-0" role="status">
+        <div className="bg-peach text-maroon font-bold text-[14px] leading-[1.42] px-4 py-2.5 text-center mx-4 sm:mx-5 mb-2 rounded-[16px] shrink-0" role="status">
           {banner}
         </div>
       )}
 
-      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-[20px] py-2" aria-live="polite">
-        <div className="max-w-[430px] mx-auto w-full flex flex-col gap-3">
+      <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 sm:px-5 py-2 pb-4 [scroll-padding-bottom:24px]" aria-live="polite">
+        <div className="w-full flex flex-col gap-3">
           {turns.map((turn) =>
             turn.from === "user" ? (
-              <div key={turn.id} className="ak-msg-in self-end max-w-[85%] bg-forest text-white rounded-[18px] rounded-br-[6px] px-4 py-3">
+              <div key={turn.id} className="ak-msg-in self-end w-fit max-w-[85%] lg:max-w-[68%] bg-forest text-white rounded-[18px] rounded-br-[6px] px-3.5 py-2.5">
                 {turn.voiceSec !== undefined && (
                   <p className="text-[12px] font-bold opacity-80 leading-[1.42]">
                     Voice note · 0:{String(turn.voiceSec).padStart(2, "0")}
                   </p>
                 )}
-                <p className="text-[17px] font-semibold leading-[1.42]">{turn.text}</p>
+                <p className="text-[16px] font-semibold leading-[1.4]">{turn.text}</p>
               </div>
             ) : (
-              <div key={turn.id} className="ak-msg-in self-start max-w-[92%] w-full sm:w-auto bg-white rounded-[18px] rounded-bl-[6px] px-4 py-3">
+              <div key={turn.id} className="ak-msg-in self-start w-fit max-w-[90%] lg:max-w-[72%] bg-white rounded-[18px] rounded-bl-[6px] px-3.5 py-2.5">
                 <p className="flex items-center gap-1.5 text-[12px] font-extrabold text-indigo leading-[1.42]">
                   <Robot size={15} weight="bold" aria-hidden />
                   AI Ammamma · AI, not a real person
                 </p>
-                <p lang="te" className="text-[19px] font-bold text-ink leading-[1.42] mt-1">{turn.text}</p>
+                <p lang="te" className="text-[17px] font-semibold text-ink leading-[1.42] mt-1">{turn.text}</p>
                 {turn.english && (
-                  <p className="text-[15px] font-medium text-muted leading-[1.42] mt-1">{turn.english}</p>
+                  <p className="text-[14px] font-medium text-muted leading-[1.4] mt-1">{turn.english}</p>
                 )}
                 <button onClick={() => void speak(turn)}
                   aria-label={playingKey === `ai-ammamma-${turn.id}` ? "Stop AI app voice" : "Hear AI Ammamma in the AI app voice"}
-                  className="mt-2.5 inline-flex items-center gap-2 bg-appvoice text-indigo font-bold text-[14px] leading-[1.28] rounded-full px-3.5 py-2 min-h-[44px]">
+                  className="mt-2.5 inline-flex items-center gap-2 bg-appvoice text-indigo font-bold text-[14px] leading-[1.28] rounded-full px-3.5 py-2 min-h-[56px]">
                   {playingKey === `ai-ammamma-${turn.id}`
                     ? <X size={17} weight="bold" aria-hidden />
                     : <SpeakerHigh size={17} weight="bold" aria-hidden />}
                   {playingKey === `ai-ammamma-${turn.id}` ? "Stop" : "Hear her · App voice (AI)"}
                 </button>
                 {turn.word && (
-                  <div className="mt-3 bg-paper border-2 border-line rounded-[18px] px-4 py-3">
+                  <div className="mt-2.5 bg-paper border border-line/60 rounded-[16px] px-3.5 py-3">
                     <p className="flex items-center gap-1.5 text-[12px] font-extrabold text-golddeep leading-[1.42]">
                       <JasmineFlower size={16} /> One word from AI Ammamma
                     </p>
@@ -273,7 +272,7 @@ export function AiAmmammaChat({ onLesson, onBack, autoGreet = true, className = 
                       <span className="text-[16px] font-bold text-ink"> · {turn.word.english}</span>
                     </p>
                     <button onClick={() => learnWord(turn)}
-                      className="mt-2 w-full bg-maroon text-white font-bold text-[16px] leading-[1.28] rounded-[14px] px-4 py-2.5 min-h-[48px]">
+                      className="mt-2 w-full bg-indigo text-white font-bold text-[16px] leading-[1.28] rounded-[14px] px-4 py-2.5 min-h-[56px]">
                       Learn this word
                     </button>
                     {quizFor === turn.id && !onLesson && (
@@ -286,7 +285,7 @@ export function AiAmmammaChat({ onLesson, onBack, autoGreet = true, className = 
                           const picked = quizPick === opt;
                           return (
                             <button key={opt} onClick={() => setQuizPick(opt)} aria-pressed={picked}
-                              className={`text-left font-bold text-[16px] leading-[1.28] rounded-[14px] px-4 py-2.5 min-h-[48px] border-2 ${
+                              className={`text-left font-bold text-[16px] leading-[1.28] rounded-[14px] px-4 py-2.5 min-h-[56px] border-2 ${
                                 picked && correct
                                   ? "bg-palegreen border-forest text-forest"
                                   : picked
@@ -323,23 +322,23 @@ export function AiAmmammaChat({ onLesson, onBack, autoGreet = true, className = 
       </div>
 
       {/* Composer: type, or tap mic -> speak -> tap done. */}
-      <div className="px-[20px] pb-4 pt-2 shrink-0">
-        <div className="max-w-[430px] mx-auto w-full">
+      <div className="px-4 sm:px-5 pb-3 pt-1.5 shrink-0">
+        <div className="w-full">
           {rec.state === "recording" ? (
             <div className="flex items-center gap-3 bg-white rounded-[24px] px-4 py-2">
-              <span className="relative w-11 h-11 shrink-0 flex items-center justify-center" aria-hidden>
+              <span className="relative w-12 h-12 shrink-0 flex items-center justify-center" aria-hidden>
                 <span className="ak-rec-ring absolute inset-0 rounded-full border-4 border-maroon/50"
                   style={{ transform: `scale(${1 + (rec.levels[rec.levels.length - 1] ?? 0) * 0.45})` }} />
-                <span className="w-9 h-9 rounded-full bg-maroon text-white flex items-center justify-center">
+                <span className="w-9 h-9 rounded-full bg-indigo text-white flex items-center justify-center">
                   <Microphone size={18} weight="fill" />
                 </span>
               </span>
               <span className="flex-1 text-maroon font-extrabold text-[17px] leading-[1.28]" aria-live="polite">
                 Listening… 0:{String(rec.secs).padStart(2, "0")}
               </span>
-              <button onClick={rec.cancel} className="text-muted font-bold underline min-h-[44px] px-1">Cancel</button>
+              <button onClick={rec.cancel} className="text-muted font-bold underline min-h-[56px] px-1">Cancel</button>
               <button onClick={rec.stop}
-                className="bg-maroon text-white font-bold text-[16px] leading-[1.28] rounded-full px-[20px] py-2.5 min-h-[48px]">
+                className="bg-indigo text-white font-bold text-[16px] leading-[1.28] rounded-full px-[20px] py-2.5 min-h-[56px]">
                 Done
               </button>
             </div>
@@ -355,14 +354,14 @@ export function AiAmmammaChat({ onLesson, onBack, autoGreet = true, className = 
                     if (e.key === "Enter" && draft.trim()) { void send(draft); setDraft(""); }
                   }}
                   placeholder="Talk to AI Ammamma…"
-                  className="flex-1 bg-white border-2 border-line rounded-[24px] px-4 py-3 min-h-[52px] outline-none text-[16px] font-medium"
+                  className="flex-1 min-w-0 bg-white border-2 border-line rounded-full px-4 py-3 min-h-[56px] outline-none text-[16px] font-medium"
                 />
                 {draft.trim() ? (
                   <button
                     onClick={() => { void send(draft); setDraft(""); }}
                     disabled={busy}
                     aria-label="Send message to AI Ammamma"
-                    className="w-[52px] h-[52px] rounded-full bg-maroon text-white flex items-center justify-center shrink-0 disabled:opacity-50">
+                    className="w-[52px] h-[52px] rounded-full bg-indigo text-white flex items-center justify-center shrink-0 disabled:opacity-50">
                     <PaperPlaneTilt size={22} weight="fill" aria-hidden />
                   </button>
                 ) : (
@@ -370,7 +369,7 @@ export function AiAmmammaChat({ onLesson, onBack, autoGreet = true, className = 
                     onClick={() => void rec.start()}
                     disabled={busy}
                     aria-label="Speak to AI Ammamma by voice"
-                    className="w-[52px] h-[52px] rounded-full bg-maroon text-white flex items-center justify-center shrink-0 disabled:opacity-50">
+                    className="w-[52px] h-[52px] rounded-full bg-indigo text-white flex items-center justify-center shrink-0 disabled:opacity-50">
                     <Microphone size={24} weight="fill" aria-hidden />
                   </button>
                 )}

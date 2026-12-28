@@ -6,5 +6,8 @@ export default async function ChatPage({
   searchParams: Promise<{ role?: string; mode?: string }>;
 }) {
   const { role, mode } = await searchParams;
-  return <AppShell initialRole={role === "ammamma" ? "ammamma" : "grandchild"} initialMode={mode === "ai" ? "ai" : "family"} />;
+  // No role in the URL is meaningful: AppShell uses the role this browser
+  // remembered, or sends a first-time visitor back to the welcome doors.
+  const initialRole = role === "ammamma" || role === "grandchild" ? role : null;
+  return <AppShell initialRole={initialRole} initialMode={mode === "ai" ? "ai" : "family"} />;
 }
