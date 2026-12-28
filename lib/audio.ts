@@ -201,7 +201,11 @@ export function playBlob(key: string, blob: Blob, rate = 1): Promise<void> {
     } catch { /* amplitude optional */ }
     current = { key, playing: true, progress: 0, duration: 0 };
     notify();
+    let lastNotify = 0;
     a.ontimeupdate = () => {
+      const now = performance.now();
+      if (now - lastNotify < 240 && !a.paused) return;
+      lastNotify = now;
       if (current?.key === key) {
         current = { key, playing: !a.paused, progress: a.duration ? a.currentTime / a.duration : 0, duration: a.duration || 0 };
         notify();

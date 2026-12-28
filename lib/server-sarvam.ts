@@ -45,7 +45,7 @@ export const BULBUL_V3_SPEAKERS = [
   "mohit", "kavitha", "rehan", "soham", "rupali",
 ] as const;
 
-export type VoiceProfileName = "ammamma" | "grandchild" | "app";
+export type VoiceProfileName = "ammamma" | "grandchild" | "app" | "teacher";
 
 export interface VoiceConfig {
   profile: VoiceProfileName;
@@ -65,6 +65,10 @@ export const VOICE_PROFILES: Record<VoiceProfileName, VoiceConfig> = {
   grandchild: { profile: "grandchild", model: "bulbul:v3", speaker: "priya", pitch: 0.15, pace: 1.05 },
   // Neutral labelled app voice.
   app: { profile: "app", model: "bulbul:v3", speaker: "priya", pitch: 0, pace: 1.0 },
+  // Teacher: slow, clear modelling for letters/words. Bare letters and
+  // single words at normal pace are where TTS pronunciation goes wrong;
+  // 0.62 pace in a carrier phrase is intelligible without sounding robotic.
+  teacher: { profile: "teacher", model: "bulbul:v3", speaker: "priya", pitch: -0.05, pace: 0.62 },
 };
 
 export const DEFAULT_VOICE_PROFILE: VoiceProfileName = "ammamma";
@@ -74,7 +78,7 @@ function clamp(n: number, lo: number, hi: number): number {
 }
 
 export function isVoiceProfileName(v: unknown): v is VoiceProfileName {
-  return v === "ammamma" || v === "grandchild" || v === "app";
+  return v === "ammamma" || v === "grandchild" || v === "app" || v === "teacher";
 }
 
 /** Resolve a profile name (unknown/missing -> ammamma default) + env tuning. */

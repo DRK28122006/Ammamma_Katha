@@ -12,6 +12,9 @@ const DEMO: Record<string, string> = {
   "Save some for me, Ammamma! I will come on Sunday.": "నాకోసం కొంచెం ఉంచు అమ్మమ్మా! ఆదివారం వస్తాను.",
   "Did you have electricity then?": "అప్పుడు మీకు కరెంటు ఉండేదా?",
   "I will come on Sunday": "ఆదివారం వస్తాను",
+  "I will come on Sunday, Ammamma": "ఆదివారం వస్తాను, అమ్మమ్మా.",
+  "I will come on Sunday, Ammamma.": "ఆదివారం వస్తాను, అమ్మమ్మా.",
+  "Save some for me, Ammamma": "నాకోసం కొంచెం ఉంచు, అమ్మమ్మా.",
   "I will come on Sunday.": "ఆదివారం వస్తాను.",
   "ఆదివారం వస్తాను": "I will come on Sunday",
   "ఇల్లు": "house",
@@ -31,17 +34,22 @@ export async function POST(request: Request) {
   if (!apiKey) {
     let out = DEMO[text.trim()];
     if (!out) {
-      // Offline fallback: swap known words so the other language is visible
-      // in the bubble instead of echoing the sender's text back.
-      const WORDS: Record<string, string> = {
-        Sunday: "ఆదివారం", Monday: "సోమవారం", house: "ఇల్లు", home: "ఇల్లు",
-        rain: "వర్షం", dal: "పప్పు", rice: "అన్నం", bowl: "గిన్నె",
-        tree: "చెట్టు", lamp: "దీపం", story: "కథ", Ammamma: "అమ్మమ్మా",
-        "ఆదివారం": "Sunday", "ఇల్లు": "house", "వర్షం": "rain", "పప్పు": "dal",
-      };
-      const keys = Object.keys(WORDS).sort((a, b) => b.length - a.length);
-      out = text.replace(new RegExp(keys.join("|"), "g"), (m) => WORDS[m] ?? m);
-      if (out === text) out = target.startsWith("te") ? `${text} (అమ్మమ్మ కోసం)` : `${text} (for you)`;
+      // Offline demo fallback: a CLEAN full sentence in the target
+      // language only — never a word-by-word swap that leaves a broken
+      // mixed-language sentence in the bubble. The sender's original
+      // stays separate in the bubble; this is labelled demo upstream.
+      const t = text.toLowerCase();
+      if (target.startsWith("te")) {
+        out = /sunday/.test(t) && /come|visit/.test(t)
+          ? "ఆదివారం వస్తాను, అమ్మమ్మా."
+          : /save some|keep some/.test(t)
+            ? "నాకోసం కొంచెం ఉంచు, అమ్మమ్మా."
+            : "ఇది డెమో అనువాదం. నిజమైన అనువాదం లైవ్‌లో వస్తుంది.";
+      } else {
+        out = text.includes("ఆదివారం")
+          ? "I will come on Sunday, Ammamma."
+          : "This is a demo translation. The real translation arrives live.";
+      }
     }
     return NextResponse.json({ demo: true, translatedText: out });
   }

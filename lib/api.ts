@@ -27,7 +27,7 @@ export interface ApiResult<T> {
   data: T;
 }
 
-export type VoiceProfile = "ammamma" | "grandchild" | "app";
+export type VoiceProfile = "ammamma" | "grandchild" | "app" | "teacher";
 
 /**
  * Client playback hints per profile. Live Bulbul audio already carries the
@@ -40,6 +40,7 @@ export const VOICE_PLAYBACK: Record<VoiceProfile, { playbackRate: number; demoRa
   ammamma: { playbackRate: 1, demoRate: 0.82, demoPitch: 0.7 },
   grandchild: { playbackRate: 1, demoRate: 1.05, demoPitch: 1.15 },
   app: { playbackRate: 1, demoRate: 0.95, demoPitch: 1.0 },
+  teacher: { playbackRate: 1, demoRate: 0.62, demoPitch: 0.95 },
 };
 
 let clientCreditsExhausted = false;

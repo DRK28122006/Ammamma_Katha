@@ -138,14 +138,44 @@ export function lessonFromApi(
 export function demoLessonFor(sentence: string, learner: Role): LessonData {
   const hit = WORDS.find((w) => sentence.includes(w.telugu) || sentence.toLowerCase().includes(w.english));
   if (hit) return lessonForWord(hit, learner);
+  if (/sunday/i.test(sentence) || sentence.includes("ఆదివారం")) {
+    // Same word, mirrored: the grandchild learns the TELUGU word
+    // (ఆదివారం primary, English options); Ammamma learns "Sunday".
+    return learner === "ammamma"
+      ? { id: "sunday", word: "Sunday", transliteration: "Aadivaaram", meaning: "ఆదివారం", options: ["ఆదివారం", "సోమవారం", "శుక్రవారం"], correct: "ఆదివారం", learnLang: "english" }
+      : { id: "sunday", word: "ఆదివారం", transliteration: "Aadivaaram", meaning: "Sunday", options: ["Sunday", "Monday", "Friday"], correct: "Sunday", learnLang: "telugu" };
+  }
   if (learner === "ammamma") {
-    // Her lesson comes from his actual message (Sunday), never an unrelated word.
-    if (/sunday/i.test(sentence) || sentence.includes("ఆదివారం")) {
-      return { id: "sunday", word: "Sunday", meaning: "ఆదివారం", options: ["ఆదివారం", "సోమవారం", "శుక్రవారం"], correct: "ఆదివారం", learnLang: "english" };
-    }
-    return { id: "sunday", word: "Sunday", meaning: "ఆదివారం", options: ["ఆదివారం", "సోమవారం", "శుక్రవారం"], correct: "ఆదివారం", learnLang: "english" };
+    return { id: "sunday", word: "Sunday", transliteration: "Aadivaaram", meaning: "ఆదివారం", options: ["ఆదివారం", "సోమవారం", "శుక్రవారం"], correct: "ఆదివారం", learnLang: "english" };
   }
   return lessonForWord(WORDS[0], learner);
+}
+
+/**
+ * A lesson is stored for the RECEIVER (grandchild learns Telugu from
+ * Ammamma's note; Ammamma learns English from his). If the sender opens
+ * the lesson on their own message, mirror it so they still learn the
+ * other language — never show the grandchild an English-primary lesson.
+ */
+export function lessonForViewer(lesson: LessonData, viewer: Role): LessonData {
+  const want: Lang = viewer === "grandchild" ? "telugu" : "english";
+  if (lesson.learnLang === want) return lesson;
+  const known = WORDS.find((w) => w.id === lesson.id);
+  if (known) return lessonForWord(known, viewer);
+  if (lesson.id === "sunday" || lesson.word === "Sunday" || lesson.word === "ఆదివారం") {
+    return demoLessonFor("Sunday", viewer);
+  }
+  const distractors: Record<Lang, string[]> = {
+    telugu: ["Monday", "Friday"], english: ["సోమవారం", "శుక్రవారం"],
+  };
+  return {
+    ...lesson,
+    word: lesson.meaning,
+    meaning: lesson.word,
+    options: [lesson.word, ...distractors[want]],
+    correct: lesson.word,
+    learnLang: want,
+  };
 }
 
 const T0 = Date.UTC(2026, 11, 26, 4, 54); // fixed: avoids SSR hydration mismatch
@@ -208,7 +238,7 @@ export const SAMPLE_MESSAGES: Message[] = [
 
 export const SAMPLE_CHAPTERS: Chapter[] = [
   {
-    id: SAMPLE_CHAPTER_ID, title: "Sample · Childhood Home", titleTelugu: "చిన్నప్పటి ఇల్లు",
+    id: SAMPLE_CHAPTER_ID, title: "Childhood Home", titleTelugu: "చిన్నప్పటి ఇల్లు",
     thread: SAMPLE_THREAD,
     msgIds: SAMPLE_MESSAGES.map((m) => m.id),
     status: "private", createdAt: T0, updatedAt: T0, isSample: true,
