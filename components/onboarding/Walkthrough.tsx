@@ -1,245 +1,289 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CaretLeft, CaretRight, Check, X } from "@phosphor-icons/react";
-import { JasmineBud, JasmineFlower } from "../design/Identity";
+import {
+  CaretLeft, CaretRight, Check, X, Microphone, Play, Pause,
+  ChatCircle, Robot, Heart, ShieldCheck, BookOpen, LockKey,
+} from "@phosphor-icons/react";
+import { BorderBand, CartoonAvatar, JasmineBud, JasmineFlower } from "../design/Identity";
+import { speakText, stopPlayback, subscribePlayback, type PlaybackState } from "../../lib/audio";
 
 /**
- * First-run guided walkthrough: 5 steps, ~30 seconds, skippable.
- * welcome -> mic -> translation -> lesson -> Katha.
- *
- * - Shows once: localStorage flag (default "ak-walkthrough-seen-v1"),
- *   set on Skip, Done, or Esc. `forceOpen` replays it (e.g. Safety/Help).
- * - Spotlight: each step may name a `target` CSS selector; the matching
- *   element is ringed and the tooltip card sits next to it. If the target
- *   is not on screen, the card is centred — the tour never breaks.
- *   AppShell should tag real UI with data-tour="mic" | "translation" |
- *   "lesson" | "katha" and switch tabs in `onStepChange`.
- * - Reduced motion: honoured via matchMedia (no slide/fade) on top of the
- *   global prefers-reduced-motion rules in globals.css.
+ * Interactive first-page walkthrough: the user DOES each step.
+ * 1 choose who you are (doors) -> 2 tap mic, demo note -> 3 play
+ * translation -> 4 answer lesson choice -> 5 approve a story ->
+ * 6 safety promise. Advances only after the real action; Skip always.
+ * The exact element to tap is ringed + labelled "Tap here"; the rest
+ * of the card dims. Big Telugu + English throughout.
  */
 
-export interface WalkthroughStep {
-  id: "welcome" | "mic" | "translation" | "lesson" | "katha" | string;
-  title: string;
-  body: string;
-  telugu?: string;
-  /** CSS selector to spotlight, e.g. '[data-tour="mic"]'. */
-  target?: string;
-}
-
-export const WALKTHROUGH_STEPS: WalkthroughStep[] = [
-  {
-    id: "welcome",
-    title: "Welcome to Ammamma Katha",
-    body: "Talk to Ammamma by voice note, learn her language from her own words, and keep her stories. This takes 30 seconds — skip any time.",
-    telugu: "అమ్మమ్మ కథకు స్వాగతం",
-  },
-  {
-    id: "mic",
-    title: "Tap the mic, just talk",
-    body: "No typing needed. Tap the mic, speak in your language, tap Done. Ammamma hears it in Telugu, in an app voice.",
-    telugu: "మైక్ నొక్కి మాట్లాడండి",
-    target: '[data-tour="mic"]',
-  },
-  {
-    id: "translation",
-    title: "Every note, translated",
-    body: "Her Telugu voice note arrives with the words written out and translated into English, so nothing she says is lost.",
-    telugu: "ప్రతి మాటకు అనువాదం",
-    target: '[data-tour="translation"]',
-  },
-  {
-    id: "lesson",
-    title: "One word becomes a lesson",
-    body: "Each note teaches one word from what she actually said — hear it, choose its meaning, say it back. One minute a day keeps the streak.",
-    telugu: "ఒక మాట, ఒక పాఠం",
-    target: '[data-tour="lesson"]',
-  },
-  {
-    id: "katha",
-    title: "Her words become her Katha",
-    body: "Notes gather into story chapters — her childhood home, her food, her life — saved in her own voice for the family.",
-    telugu: "ఆమె మాటలే ఆమె కథ",
-    target: '[data-tour="katha"]',
-  },
-];
-
 export const WALKTHROUGH_STORAGE_KEY = "ak-walkthrough-seen-v1";
-
-/** Clear the seen flag so the walkthrough shows again next mount. */
 export function resetWalkthrough(storageKey: string = WALKTHROUGH_STORAGE_KEY) {
   try { localStorage.removeItem(storageKey); } catch { /* noop */ }
 }
 
+export type WalkthroughDoor = "talk" | "ai" | "elder";
+
 export interface WalkthroughProps {
-  steps?: WalkthroughStep[];
   storageKey?: string;
-  /** Replay even if already seen (Help button). */
   forceOpen?: boolean;
-  /** Called on Skip, Done, or Esc — after the seen flag is written. */
-  onDone?: () => void;
-  /** Fired as each step shows; AppShell can switch tabs so targets exist. */
-  onStepChange?: (step: WalkthroughStep, index: number) => void;
+  onDone?: (door?: WalkthroughDoor) => void;
+  onStepChange?: (step: { id: string }, index: number) => void;
+  steps?: unknown;
 }
 
-interface Rect { top: number; left: number; width: number; height: number }
+const STEPS = [
+  { id: "doors", title: "Who are you?", telugu: "మీరు ఎవరు?", body: "Tap your door. This phone will remember you." },
+  { id: "mic", title: "Tap the mic, just talk", telugu: "మైక్ నొక్కి మాట్లాడండి", body: "No typing needed. Try it — tap the mic, say hello, tap Done." },
+  { id: "translation", title: "Every note, translated", telugu: "ప్రతి మాటకు అనువాదం", body: "Her Telugu arrives written out and translated. Press play to hear the app voice." },
+  { id: "lesson", title: "One word becomes a lesson", telugu: "ఒక మాట, ఒక పాఠం", body: "From her actual words. What does దీపం (deepam) mean? Tap the answer." },
+  { id: "approve", title: "Her words become her Katha", telugu: "ఆమె మాటలే ఆమె కథ", body: "Stories are shared only if Ammamma says yes. Try it — either answer is safe." },
+  { id: "safety", title: "Safe, only you two", telugu: "భద్రంగా, మీ ఇద్దరే", body: "Private pair, no strangers, no voice cloning. If anyone asks for money or an OTP, ask family first." },
+] as const;
 
-export function Walkthrough({
-  steps = WALKTHROUGH_STEPS,
-  storageKey = WALKTHROUGH_STORAGE_KEY,
-  forceOpen = false,
-  onDone,
-  onStepChange,
-}: WalkthroughProps) {
+function TapHere({ children, active, label = "Tap here", className = "" }: { children: React.ReactNode; active: boolean; label?: string; className?: string }) {
+  return (
+    <div className={`relative rounded-[20px] transition ${className} ${active ? "ring-4 ring-golddeep/70 ring-offset-2 ring-offset-paper" : "opacity-45"}`}>
+      {active && (
+        <span className="absolute -top-3 left-4 z-10 rounded-full bg-golddeep px-3 py-1 text-[14px] font-extrabold text-white shadow">
+          {label} ↓
+        </span>
+      )}
+      {children}
+    </div>
+  );
+}
+
+export function Walkthrough({ storageKey = WALKTHROUGH_STORAGE_KEY, forceOpen = false, onDone, onStepChange }: WalkthroughProps) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
-  const [rect, setRect] = useState<Rect | null>(null);
-  const [reducedMotion, setReducedMotion] = useState(false);
-  const nextRef = useRef<HTMLButtonElement | null>(null);
-  const step = steps[index];
-  const last = index === steps.length - 1;
+  const [door, setDoor] = useState<WalkthroughDoor | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [recSecs, setRecSecs] = useState(0);
+  const [noteDone, setNoteDone] = useState(false);
+  const [played, setPlayed] = useState(false);
+  const [picked, setPicked] = useState<string | null>(null);
+  const [approved, setApproved] = useState<boolean | null>(null);
+  const [pb, setPb] = useState<PlaybackState | null>(null);
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const step = STEPS[index];
+  const last = index === STEPS.length - 1;
 
   useEffect(() => {
-    setReducedMotion(window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     if (forceOpen) { setIndex(0); setOpen(true); return; }
-    try {
-      if (!localStorage.getItem(storageKey)) setOpen(true);
-    } catch { setOpen(true); }
+    try { if (!localStorage.getItem(storageKey)) setOpen(true); } catch { setOpen(true); }
   }, [forceOpen, storageKey]);
+  useEffect(() => subscribePlayback(setPb), []);
+  useEffect(() => { if (open) onStepChange?.({ id: step.id }, index); }, [open, index, step.id, onStepChange]);
+  useEffect(() => () => { if (timer.current) clearInterval(timer.current); stopPlayback(); }, []);
 
-  const finish = useCallback(() => {
+  const finish = useCallback((chosen?: WalkthroughDoor) => {
     try { localStorage.setItem(storageKey, new Date().toISOString()); } catch { /* noop */ }
     setOpen(false);
-    onDone?.();
-  }, [storageKey, onDone]);
+    onDone?.(chosen ?? door ?? undefined);
+  }, [storageKey, onDone, door]);
 
-  // Spotlight target for the current step; recompute on resize/scroll.
-  useEffect(() => {
-    if (!open || !step) return;
-    onStepChange?.(step, index);
-    const measure = () => {
-      if (!step.target) { setRect(null); return; }
-      const el = document.querySelector(step.target);
-      if (!el) { setRect(null); return; }
-      const r = el.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) { setRect(null); return; }
-      setRect({ top: r.top, left: r.left, width: r.width, height: r.height });
-    };
-    // Let AppShell switch tabs first, then measure.
-    const t = setTimeout(measure, 60);
-    window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure, true);
-    return () => {
-      clearTimeout(t);
-      window.removeEventListener("resize", measure);
-      window.removeEventListener("scroll", measure, true);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, index]);
+  const done: boolean[] = [
+    door !== null,
+    noteDone,
+    played,
+    picked === "Lamp",
+    approved !== null,
+    true,
+  ];
+  const canNext = done[index];
 
-  useEffect(() => {
-    if (!open) return;
-    nextRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") finish();
-      if (e.key === "ArrowRight") setIndex((i) => Math.min(i + 1, steps.length - 1));
-      if (e.key === "ArrowLeft") setIndex((i) => Math.max(i - 1, 0));
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, finish, steps.length]);
-
-  if (!open || !step) return null;
-
-  // Tooltip placement: below the spotlight if there is room, else above;
-  // centred card when there is no target on screen.
-  const cardWidth = Math.min(400, typeof window !== "undefined" ? window.innerWidth - 32 : 400);
-  let cardStyle: React.CSSProperties;
-  if (rect) {
-    const below = rect.top + rect.height + 220 < window.innerHeight;
-    cardStyle = {
-      position: "fixed",
-      width: cardWidth,
-      left: Math.max(16, Math.min(rect.left + rect.width / 2 - cardWidth / 2, window.innerWidth - cardWidth - 16)),
-      ...(below
-        ? { top: rect.top + rect.height + 14 }
-        : { bottom: window.innerHeight - rect.top + 14 }),
-    };
-  } else {
-    cardStyle = {
-      position: "fixed",
-      width: cardWidth,
-      left: "50%",
-      top: "50%",
-      transform: "translate(-50%, -50%)",
-    };
+  function startDemoNote() {
+    setRecording(true); setRecSecs(0); setNoteDone(false);
+    timer.current = setInterval(() => setRecSecs((s) => Math.min(25, s + 1)), 1000);
+  }
+  function stopDemoNote() {
+    if (timer.current) clearInterval(timer.current);
+    setRecording(false); setNoteDone(true);
+  }
+  async function playTranslation() {
+    setPlayed(true);
+    await speakText("walkthrough-translation", "In the evening, lighting a lamp, Mother would tell us stories.", "en-IN", 0.95).catch(() => undefined);
   }
 
-  return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true"
-      aria-label={`Walkthrough, step ${index + 1} of ${steps.length}: ${step.title}`}>
-      {/* Dim layer; with a spotlight, the cutout is a huge box-shadow ring. */}
-      {rect ? (
-        <div aria-hidden className="fixed rounded-[18px] border-[3px] border-white pointer-events-none"
-          style={{
-            top: rect.top - 6,
-            left: rect.left - 6,
-            width: rect.width + 12,
-            height: rect.height + 12,
-            boxShadow: "0 0 0 9999px rgba(23, 35, 29, 0.62)",
-            transition: reducedMotion ? "none" : "top 260ms ease, left 260ms ease, width 260ms ease, height 260ms ease",
-          }} />
-      ) : (
-        <div aria-hidden className="absolute inset-0" style={{ background: "rgba(23, 35, 29, 0.62)" }} />
-      )}
+  if (!open) return null;
+  const playing = pb?.key === "walkthrough-translation" && pb.playing;
 
-      <div style={cardStyle}
-        className={`bg-white rounded-[22px] px-5 py-4 shadow-xl ${reducedMotion ? "" : "ak-fade-in"}`}
-        key={step.id}>
-        <div className="flex items-start gap-2">
-          <p className="flex-1 text-[13px] font-extrabold text-golddeep leading-[1.42]">
-            Step {index + 1} of {steps.length}
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-paper" role="dialog" aria-modal="true"
+      aria-label={`Interactive walkthrough, step ${index + 1} of ${STEPS.length}: ${step.title}`}>
+      <BorderBand />
+      <div className="mx-auto flex min-h-[calc(100dvh-58px)] w-full max-w-[640px] flex-col px-4 pb-[calc(16px+var(--ak-safe-bottom,0px))] pt-3 sm:px-6">
+        <div className="flex items-center gap-2">
+          <p className="flex-1 text-[15px] font-extrabold uppercase tracking-wide text-golddeep">
+            Step {index + 1} of {STEPS.length} · Try it yourself
           </p>
-          <button onClick={finish} aria-label="Skip walkthrough"
-            className="w-11 h-11 -mt-2 -mr-2 rounded-full bg-paper flex items-center justify-center shrink-0">
-            <X size={19} weight="bold" color="#17231d" aria-hidden />
+          <button onClick={() => finish()} className="min-h-[56px] rounded-full bg-white px-5 text-[17px] font-extrabold text-muted ring-1 ring-line active:scale-95">
+            Skip ✕
           </button>
         </div>
-        <h2 className="text-[23px] font-extrabold text-maroon leading-[1.42]">{step.title}</h2>
-        {step.telugu && (
-          <p lang="te" className="text-[16px] font-bold text-forest leading-[1.42]">{step.telugu}</p>
-        )}
-        <p className="text-[16px] font-medium text-ink leading-[1.42] mt-1">{step.body}</p>
-
-        <div className="flex items-center justify-center gap-1.5 mt-3" aria-hidden>
-          {steps.map((s, i) => (
-            <span key={s.id} className={i === index && !reducedMotion ? "ak-bloom inline-block" : "inline-block"}>
-              {i <= index ? <JasmineFlower size={20} /> : <JasmineBud size={20} />}
-            </span>
+        <div className="mt-1 flex items-center justify-center gap-1.5" aria-hidden>
+          {STEPS.map((s, i) => (
+            <span key={s.id}>{i < index || (i === index && done[i] && i < STEPS.length - 1) ? <JasmineFlower size={22} /> : <JasmineBud size={22} />}</span>
           ))}
         </div>
 
-        <div className="flex items-center gap-2 mt-3">
-          <button onClick={finish}
-            className="text-muted font-bold text-[16px] leading-[1.28] underline min-h-[52px] px-2">
-            Skip
-          </button>
-          <span className="flex-1" />
+        <div key={step.id} className="ak-page-in mt-3 flex flex-1 flex-col justify-center">
+          <h2 className="text-center text-[29px] font-extrabold leading-[1.3] text-maroon">{step.title}</h2>
+          <p lang="te" className="text-center text-[23px] font-extrabold leading-[1.35] text-forest">{step.telugu}</p>
+          <p className="mx-auto mt-1.5 max-w-[480px] text-center text-[17px] font-medium leading-[1.45] text-ink">{step.body}</p>
+
+          <div className="mt-5 flex flex-col gap-3">
+            {step.id === "doors" && (
+              <>
+                <div className="flex items-end justify-center gap-3" aria-hidden>
+                  <CartoonAvatar role="ammamma" size={76} smile /><CartoonAvatar role="grandchild" size={60} smile />
+                </div>
+                <TapHere active={!door}>
+                  <div className="flex flex-col gap-2.5 rounded-[20px] bg-white/60 p-2">
+                    {([
+                      { id: "talk" as const, icon: ChatCircle, cls: "bg-maroon text-white", t: "Talk to Ammamma · అమ్మమ్మతో మాట్లాడండి", s: "Your real Ammamma, by voice note" },
+                      { id: "ai" as const, icon: Robot, cls: "bg-white text-indigo border-2 border-indigo", t: "AI Ammamma · నిజమైన మనిషి కాదు", s: "Not a real person. Chat with an AI grandmother" },
+                      { id: "elder" as const, icon: Heart, cls: "bg-white text-forest border-2 border-forest", t: "I am Ammamma · నేను అమ్మమ్మను", s: "మీ గొంతుతో మాట్లాడండి · Speak in your own voice" },
+                    ]).map((d) => (
+                      <button key={d.id} onClick={() => setDoor(d.id)} aria-pressed={door === d.id}
+                        className={`flex min-h-[72px] items-center gap-3 rounded-[18px] px-4 py-3 text-left active:scale-[0.98] ${d.cls} ${door === d.id ? "ring-4 ring-golddeep/70" : ""}`}>
+                        <d.icon size={28} weight="fill" aria-hidden className="shrink-0" />
+                        <span><span className="block text-[19px] font-extrabold leading-[1.3]">{d.t} {door === d.id ? "✓" : ""}</span>
+                        <span className="block text-[15px] font-medium leading-[1.4] opacity-90">{d.s}</span></span>
+                      </button>
+                    ))}
+                  </div>
+                </TapHere>
+              </>
+            )}
+
+            {step.id === "mic" && (
+              <div className="rounded-[22px] bg-white px-4 py-5 text-center ring-1 ring-line/60">
+                <p className="text-[17px] font-bold text-muted">{door === "elder" ? "మనవడికి చెప్పండి · Tell your grandson" : "Say: “Hello Ammamma, how are you?”"}</p>
+                <div className="mt-4 flex justify-center">
+                  <TapHere active={!noteDone} label={recording ? "Tap Done" : "Tap the mic"}>
+                    {recording ? (
+                      <button onClick={stopDemoNote} aria-label="Done recording demo note"
+                        className="flex h-[104px] w-[104px] flex-col items-center justify-center rounded-full bg-forest text-white shadow-lg active:scale-95">
+                        <Check size={36} weight="bold" aria-hidden /><span className="text-[15px] font-extrabold">DONE · 0:{String(recSecs).padStart(2, "0")}</span>
+                      </button>
+                    ) : (
+                      <button onClick={startDemoNote} aria-label="Tap the mic and speak a demo note"
+                        className="flex h-[104px] w-[104px] items-center justify-center rounded-full bg-maroon text-white shadow-lg shadow-maroon/25 active:scale-95">
+                        <Microphone size={46} weight="fill" aria-hidden />
+                      </button>
+                    )}
+                  </TapHere>
+                </div>
+                <p className="mt-3 text-[17px] font-bold" role="status">
+                  {recording ? "Listening… speak now, then tap DONE" : noteDone ? "✓ Demo note ready — that is all it takes" : "Tap the mic to try"}
+                </p>
+              </div>
+            )}
+
+            {step.id === "translation" && (
+              <div className="rounded-[22px] border-2 border-maroon/30 border-l-[6px] border-l-maroon bg-white px-4 py-4">
+                <div className="flex items-center gap-2.5">
+                  <CartoonAvatar role="ammamma" size={44} talking={playing} />
+                  <b className="text-[17px] text-maroon">Ammamma · Her voice · Telugu</b>
+                </div>
+                <p lang="te" className="mt-2 text-[19px] font-bold leading-[1.45]">సాయంత్రం దీపం వెలిగించి, అమ్మ మాకు కథలు చెప్పేది.</p>
+                <p className="mt-1 text-[16px] font-semibold leading-[1.45]">Translation: “In the evening, lighting a lamp, Mother would tell us stories.”</p>
+                <div className="mt-3">
+                  <TapHere active={!played} label="Press play">
+                    <button onClick={() => void playTranslation()} aria-label="Play the translation in app voice"
+                      className="flex min-h-[64px] w-full items-center justify-center gap-2 rounded-[18px] bg-indigo px-4 text-[18px] font-extrabold text-white active:scale-[0.98]">
+                      {playing ? <Pause size={22} weight="fill" aria-hidden /> : <Play size={22} weight="fill" aria-hidden />}
+                      App voice · English {played ? "✓" : ""}
+                    </button>
+                  </TapHere>
+                </div>
+                <p className="mt-2 text-center text-[15px] font-bold text-muted">Real voice and app voice are always labelled. No voice cloning.</p>
+              </div>
+            )}
+
+            {step.id === "lesson" && (
+              <div className="rounded-[22px] bg-white px-4 py-4 ring-1 ring-line/60">
+                <div className="flex items-center justify-center gap-3">
+                  <CartoonAvatar role="ammamma" size={52} smile={picked === "Lamp"} />
+                  <span lang="te" className="text-[40px] font-extrabold leading-[1.3] text-maroon">దీపం</span>
+                  <span className="text-[15px] font-bold text-muted">deepam</span>
+                </div>
+                <div className="mt-4"><TapHere active={picked !== "Lamp"} label="Tap an answer">
+                <div className="flex flex-col gap-2.5 rounded-[20px] bg-white/60 p-2" role="group" aria-label="Choose the meaning of deepam">
+                  {["Book", "Lamp", "Door"].map((o) => {
+                    const correct = o === "Lamp" && picked === "Lamp";
+                    const wrong = picked === o && o !== "Lamp";
+                    return (
+                        <button key={o} onClick={() => setPicked(o)} aria-pressed={picked === o}
+                          className={`min-h-[64px] w-full rounded-[18px] border-2 px-4 text-left text-[20px] font-bold active:scale-[0.99] ${correct ? "border-forest bg-palegreen" : wrong ? "border-maroon bg-peach ak-nudge" : "border-line bg-white"}`}>
+                          {o} {correct ? "✓ Correct!" : wrong ? "· Not this one, try again" : ""}
+                        </button>
+                    );
+                  })}
+                </div></TapHere></div>
+                <p className="mt-2 text-center text-[15px] font-medium text-muted">Hear → Choose → Repeat → Reply. Streak is for learning, never for calling.</p>
+              </div>
+            )}
+
+            {step.id === "approve" && (
+              <div className="rounded-[22px] bg-white px-4 py-4 ring-1 ring-line/60">
+                <div className="flex items-center gap-2.5">
+                  <BookOpen size={26} weight="fill" color="#7a1e3a" aria-hidden />
+                  <b className="text-[18px] text-maroon">Sample chapter · Childhood Home</b>
+                </div>
+                <p lang="te" className="mt-2 text-[19px] font-bold leading-[1.45]">ఈ కథను అందరితో పంచుకోవాలా?</p>
+                <p className="text-[16px] font-medium text-muted">Shall we share this story? Only Ammamma decides.</p>
+                <div className="mt-4"><TapHere active={approved === null} label="Tap yes or no">
+                <div className="flex gap-3 rounded-[20px] bg-white/60 p-1.5">
+                    <button onClick={() => setApproved(true)} aria-pressed={approved === true}
+                      className={`min-h-[68px] flex-1 rounded-[18px] px-4 text-[20px] font-extrabold text-white active:scale-[0.98] ${approved === true ? "bg-forest ring-4 ring-golddeep/70" : "bg-forest"}`} lang="te">
+                      అవును · YES
+                    </button>
+                    <button onClick={() => setApproved(false)} aria-pressed={approved === false}
+                      className={`min-h-[68px] flex-1 rounded-[18px] border-2 border-forest bg-white px-4 text-[20px] font-extrabold text-forest active:scale-[0.98] ${approved === false ? "ring-4 ring-golddeep/70" : ""}`} lang="te">
+                      వద్దు · NO
+                    </button>
+                </div></TapHere></div>
+                {approved !== null && (
+                  <p className="mt-3 text-center text-[15px] font-bold text-forest" role="status">
+                    {approved ? "✓ Shared — only because Ammamma said yes" : "✓ Kept private between you two"}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {step.id === "safety" && (
+              <div className="flex flex-col gap-2.5">
+                {[
+                  { icon: LockKey, t: "Only you two", s: "Private pair. No strangers, no public feed." },
+                  { icon: ShieldCheck, t: "జాగ్రత్త · Careful", s: "Money or OTP asked? Ask family first. We will never ask." },
+                  { icon: Heart, t: "Her voice stays hers", s: "Real voice labelled, app voice labelled, no cloning. Delete or export anytime." },
+                ].map((r) => (
+                  <div key={r.t} className="flex gap-3 rounded-[18px] bg-white px-4 py-3.5 ring-1 ring-line/60">
+                    <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-maroon text-white"><r.icon size={21} weight="fill" aria-hidden /></span>
+                    <span><b className="block text-[18px]">{r.t}</b><span className="block text-[16px] font-medium leading-[1.42] text-muted">{r.s}</span></span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="sticky bottom-0 mt-4 flex items-center gap-2 bg-paper pb-1 pt-2">
           {index > 0 && (
-            <button onClick={() => setIndex(index - 1)}
-              className="bg-white text-forest font-bold text-[16px] leading-[1.28] rounded-[18px] px-4 py-3 min-h-[52px] border-2 border-forest flex items-center gap-1">
+            <button onClick={() => setIndex(index - 1)} className="flex min-h-[64px] items-center gap-1 rounded-[18px] border-2 border-forest bg-white px-5 text-[18px] font-extrabold text-forest active:scale-95">
               <CaretLeft size={18} weight="bold" aria-hidden /> Back
             </button>
           )}
-          <button ref={nextRef}
+          <span className="flex-1 text-center text-[15px] font-bold text-muted" role="status">
+            {canNext ? "✓ Done" : "Do the step above to continue"}
+          </span>
+          <button disabled={!canNext}
             onClick={() => (last ? finish() : setIndex(index + 1))}
-            className="bg-maroon text-white font-bold text-[17px] leading-[1.28] rounded-[18px] px-5 py-3 min-h-[52px] flex items-center gap-1">
-            {last ? (
-              <><Check size={19} weight="bold" aria-hidden /> Start talking</>
-            ) : (
-              <>Next <CaretRight size={18} weight="bold" aria-hidden /></>
-            )}
+            className={`flex min-h-[64px] items-center gap-1 rounded-[18px] px-6 text-[18px] font-extrabold active:scale-95 ${canNext ? "bg-maroon text-white shadow-lg shadow-maroon/25" : "border-2 border-line bg-white text-muted opacity-50"}`}>
+            {last ? <><Check size={19} weight="bold" aria-hidden /> Start talking</> : <>Next <CaretRight size={18} weight="bold" aria-hidden /></>}
           </button>
         </div>
       </div>

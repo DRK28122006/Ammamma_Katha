@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { Microphone, PaperPlaneTilt, Sun } from "@phosphor-icons/react";
+import { CaretDown, Microphone, PaperPlaneTilt, Sun, X } from "@phosphor-icons/react";
 import { JasmineFlower } from "../design/Identity";
 
 /**
@@ -140,8 +140,46 @@ export function DailyPrompt({
   // Client-only: server timezone date can differ from the user's, which
   // would hydration-mismatch the question text. Shell renders on server.
   const [prompt, setPrompt] = useState<DailyPromptData | null>(date ? dailyPromptFor(date) : null);
+  const [expanded, setExpanded] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
   useEffect(() => { if (!date) setPrompt(dailyPromptFor()); }, [date]);
-  if (!prompt) return null;
+  useEffect(() => {
+    try {
+      const key = `ak-daily-dismissed-${new Date().toDateString()}`;
+      if (localStorage.getItem(key)) setDismissed(true);
+    } catch { /* noop */ }
+  }, []);
+  if (!prompt || dismissed) return null;
+  const dismiss = () => {
+    setDismissed(true);
+    try { localStorage.setItem(`ak-daily-dismissed-${new Date().toDateString()}`, "1"); } catch { /* noop */ }
+  };
+  // Compact = one slim bar in chat, never a big card pushing the
+  // conversation down. Tap to expand, X hides it for today.
+  if (compact && !expanded) {
+    return (
+      <section aria-label="Today's question for Ammamma"
+        className={`flex items-center gap-1.5 bg-white rounded-[16px] border border-line/70 shadow-sm pl-3 pr-1.5 py-1.5 ${className}`}>
+        <Sun size={18} weight="bold" className="shrink-0 text-golddeep" aria-hidden />
+        <button type="button" onClick={() => setExpanded(true)} aria-expanded={false}
+          aria-label={`Today's question: ${prompt.english} Tap to read it in full.`}
+          className="min-w-0 flex-1 min-h-[56px] text-left active:opacity-70">
+          <span lang={audience === "ammamma" ? "te" : "en"} className={`block font-extrabold text-golddeep ${audience === "ammamma" ? "text-[13px] leading-[1.8] pb-0.5" : "text-[13px] uppercase tracking-wide leading-[1.25]"}`}>{audience === "ammamma" ? "ఈరోజు ప్రశ్న" : "Today's question for Ammamma"}</span>
+          <span lang={audience === "ammamma" ? "te" : "en"} className={`block font-extrabold leading-[1.45] text-maroon ${audience === "ammamma" ? "text-[18px]" : "text-[15px]"}`}>
+            {audience === "ammamma" ? prompt.telugu : prompt.english}
+          </span>
+        </button>
+        <button type="button" onClick={() => onAnswerVoice(prompt)} aria-label="Ask Ammamma today's question by voice"
+          className="flex min-h-[56px] shrink-0 items-center gap-1 rounded-full bg-maroon px-4 text-[15px] font-extrabold text-white active:scale-95">
+          <Microphone size={18} weight="fill" aria-hidden /> {audience === "ammamma" ? "చెప్పండి" : "Ask"}
+        </button>
+        <button type="button" onClick={dismiss} aria-label="Hide today's question for today"
+          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted active:scale-90">
+          <X size={16} weight="bold" aria-hidden />
+        </button>
+      </section>
+    );
+  }
   const elder = audience === "ammamma";
   return (
     <section
@@ -151,7 +189,12 @@ export function DailyPrompt({
       <p className="flex items-center gap-1.5 text-[13px] font-extrabold text-golddeep leading-[1.42]">
         <Sun size={17} weight="bold" aria-hidden />
         {elder ? "ఈరోజు ప్రశ్న · Today's question" : "Today's question for Ammamma"}
-        <JasmineFlower size={17} className="ml-auto" />
+        {compact ? (
+          <span className="ml-auto inline-flex">
+            <button type="button" onClick={() => setExpanded(false)} aria-label="Collapse today's question" className="flex h-12 w-12 items-center justify-center rounded-full text-muted active:scale-90"><CaretDown size={17} weight="bold" className="rotate-180" aria-hidden /></button>
+            <button type="button" onClick={dismiss} aria-label="Hide today's question for today" className="flex h-12 w-12 items-center justify-center rounded-full text-muted active:scale-90"><X size={16} weight="bold" aria-hidden /></button>
+          </span>
+        ) : <JasmineFlower size={17} className="ml-auto" />}
       </p>
       {elder ? (
         <>
@@ -176,7 +219,7 @@ export function DailyPrompt({
       <div className={`flex gap-2 ${compact ? "mt-2" : "mt-3"}`}>
         <button
           onClick={() => onAnswerVoice(prompt)}
-          className={`flex-1 bg-maroon text-white font-bold leading-[1.28] rounded-[18px] px-4 flex items-center justify-center gap-2 ${compact ? "text-[15px] py-2 min-h-[44px]" : "text-[17px] py-3 min-h-[56px]"}`}
+          className={`flex-1 bg-maroon text-white font-bold leading-[1.28] rounded-[18px] px-4 flex items-center justify-center gap-2 ${compact ? "text-[15px] py-2 min-h-[56px]" : "text-[17px] py-3 min-h-[56px]"}`}
         >
           <Microphone size={22} weight="fill" aria-hidden />
           {elder ? "గొంతుతో చెప్పండి · Answer by voice" : "Answer by voice"}
