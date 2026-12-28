@@ -5,7 +5,8 @@ import { Check, Microphone, Play, SpeakerHigh } from "@phosphor-icons/react";
 import { ALL_LETTERS, CONSONANTS, VOWELS, type TeluguLetter } from "./letters-data";
 import { TraceCanvas } from "./TraceCanvas";
 import { apiSpeak, apiTranscribe, fetchWithTimeout } from "../../lib/api";
-import { base64ToBlob, playBlob, speakText, stopPlayback } from "../../lib/audio";
+import { base64ToBlob, getAudio, playBlob, putAudio, speakText, stopPlayback } from "../../lib/audio";
+import { carrierLabel, contrastLetter, contrastSpeechText, exampleSpeechText, letterSpeechText } from "../../lib/letter-pronunciation";
 import { extForMime, useRecorder } from "../../lib/recorder";
 
 // Telugu letters: reading + writing.
@@ -57,6 +58,7 @@ export function LettersSection({ onPracticed }: { onPracticed?: () => void } = {
   const audioCache = useRef(new Map<string, string>()); // text -> base64 (saves repeat Bulbul calls)
   const lessonReq = useRef(0);
   const rec = useRecorder(6);
+  const detailRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { setPracticed(loadPracticed()); }, []);
   useEffect(() => () => stopPlayback(), []);
@@ -70,27 +72,30 @@ export function LettersSection({ onPracticed }: { onPracticed?: () => void } = {
     (l) => (practiced.traced[l.id] ?? 0) >= 55 || practiced.spoken[l.id],
   ).length;
 
+  // Teacher voice + carrier phrase + persistent cache: each letter
+  // costs at most one short Bulbul call ever, then replays free from
+  // IndexedDB. Bare glyphs are never sent to TTS (pronunciation breaks).
   async function pronounce(text: string, label: string) {
+    setVoiceNote(`Teacher voice — ${label}`);
+    const cacheId = `teacher-${text}`;
+    const stored = await getAudio(cacheId).catch(() => null);
+    if (stored) { await playBlob(cacheId, stored); return; }
     const cached = audioCache.current.get(text);
-    if (cached) {
-      setVoiceNote("Bulbul app voice");
-      await playBlob(`letter-${text}`, base64ToBlob(cached));
-      return;
-    }
-    const res = await apiSpeak(text, "te-IN").catch(() => null);
+    if (cached) { await playBlob(cacheId, base64ToBlob(cached)); return; }
+    const res = await apiSpeak(text, "te-IN", "teacher").catch(() => null);
     if (res?.ok && res.data.audioBase64) {
       audioCache.current.set(text, res.data.audioBase64);
-      setVoiceNote("Bulbul app voice");
-      await playBlob(`letter-${text}`, base64ToBlob(res.data.audioBase64));
+      const blob = base64ToBlob(res.data.audioBase64);
+      void putAudio(cacheId, blob);
+      await playBlob(cacheId, blob);
       return;
     }
-    // Demo / credits / error: labelled device app voice, never silent.
     setVoiceNote(
       res?.creditsFinished
         ? "Sarvam credits finished — device app voice"
         : `App voice — ${label}`,
     );
-    await speakText(`letter-${text}`, text, "te-IN");
+    await speakText(cacheId, text, "te-IN", 0.62);
   }
 
   async function fetchLesson(letter: TeluguLetter) {
@@ -121,8 +126,10 @@ export function LettersSection({ onPracticed }: { onPracticed?: () => void } = {
     setLesson(null);
     setGrade(null);
     rec.reset();
-    void pronounce(letter.glyph, "letter sound");
-    void fetchLesson(letter);
+    void pronounce(letterSpeechText(letter), carrierLabel(letter));
+    requestAnimationFrame(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+    // 105B lesson is on-demand only (button below): auto-fetching on
+    // every letter tap burns credits and adds lag.
   }
 
   async function gradeSpeak() {
@@ -161,12 +168,12 @@ export function LettersSection({ onPracticed }: { onPracticed?: () => void } = {
 
   const letters = kind === "vowel" ? VOWELS : CONSONANTS;
   const segBtn = (active: boolean) =>
-    `flex-1 min-h-[48px] rounded-[16px] font-bold text-[16px] transition-opacity duration-200 ${
+    `flex-1 min-w-0 min-h-[56px] rounded-[16px] px-2 py-2 font-bold text-[15px] leading-[1.3] transition-opacity duration-200 ${
       active ? "bg-maroon text-white" : "bg-white text-ink opacity-70"
     }`;
 
   return (
-    <section aria-label="Telugu letters" className="flex flex-col gap-5">
+    <section aria-label="Telugu letters" className="flex flex-col gap-4">
       <style>{`
         @keyframes ak-letter-pop { 0% { transform: scale(.92); opacity:.4 } 60% { transform: scale(1.06); opacity:1 } 100% { transform: scale(1); opacity:1 } }
         .ak-letter-pop { animation: ak-letter-pop 320ms cubic-bezier(.22,1.2,.36,1) both; }
@@ -200,7 +207,7 @@ export function LettersSection({ onPracticed }: { onPracticed?: () => void } = {
         </button>
       </div>
 
-      <div key={kind} className="ak-page-in grid grid-cols-5 gap-2" role="list" aria-label={`${kind} letters`}>
+      <div key={kind} className="ak-page-in grid grid-cols-5 sm:grid-cols-8 gap-2" role="list" aria-label={`${kind} letters`}>
         {letters.map((l) => {
           const done = (practiced.traced[l.id] ?? 0) >= 55 || practiced.spoken[l.id];
           const active = selected.id === l.id;
@@ -228,9 +235,9 @@ export function LettersSection({ onPracticed }: { onPracticed?: () => void } = {
       </div>
 
       {/* Selected letter detail */}
-      <div key={selected.id} className="ak-page-in bg-white rounded-[28px] px-5 py-5 flex flex-col gap-4">
-        <div className="flex items-center gap-4">
-          <span lang="te" className="ak-letter-pop inline-block text-[72px] font-extrabold text-maroon leading-[1.42]">
+      <div key={selected.id} ref={detailRef} className="ak-page-in scroll-mt-3 bg-white rounded-[24px] px-4 py-4 flex flex-col gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <span lang="te" className="ak-letter-pop inline-block text-[60px] font-extrabold text-maroon leading-[1.3]">
             {selected.glyph}
           </span>
           <div className="flex flex-col gap-1">
@@ -243,15 +250,23 @@ export function LettersSection({ onPracticed }: { onPracticed?: () => void } = {
           </div>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => void pronounce(selected.glyph, "letter sound")}
-            className="flex-1 min-h-[52px] rounded-[16px] bg-maroon text-white font-bold text-[16px] inline-flex items-center justify-center gap-2">
-            <SpeakerHigh size={20} weight="fill" /> Hear letter
+          <button onClick={() => void pronounce(letterSpeechText(selected), carrierLabel(selected))}
+            className="flex-1 min-h-[56px] rounded-[16px] bg-maroon text-white font-bold text-[16px] inline-flex items-center justify-center gap-2">
+            <SpeakerHigh size={20} weight="fill" /> Hear <span lang="te">{carrierLabel(selected)}</span>
           </button>
-          <button onClick={() => void pronounce(selected.example, "example word")}
-            className="flex-1 min-h-[52px] rounded-[16px] bg-white border-2 border-maroon text-maroon font-bold text-[16px] inline-flex items-center justify-center gap-2">
+          <button onClick={() => void pronounce(exampleSpeechText(selected), selected.example)}
+            className="flex-1 min-h-[56px] rounded-[16px] bg-white border-2 border-maroon text-maroon font-bold text-[16px] inline-flex items-center justify-center gap-2">
             <Play size={18} weight="fill" /> Hear <span lang="te">{selected.example}</span>
           </button>
         </div>
+        {contrastLetter(selected) && (
+          <button
+            onClick={() => { const b = contrastLetter(selected)!; void pronounce(contrastSpeechText(selected, b), `${selected.glyph} vs ${b.glyph}`); }}
+            className="min-h-[56px] rounded-[16px] bg-palegreen text-forest font-bold text-[15px] inline-flex items-center justify-center gap-2 active:scale-[0.98]">
+            Compare <span lang="te">{selected.glyph}</span> vs <span lang="te">{contrastLetter(selected)!.glyph}</span>
+            <span className="font-semibold text-muted">({selected.translit} / {contrastLetter(selected)!.translit})</span>
+          </button>
+        )}
         {voiceNote && (
           <p className="text-[13px] font-medium text-muted leading-[1.42]" role="status">{voiceNote}</p>
         )}
@@ -283,7 +298,7 @@ export function LettersSection({ onPracticed }: { onPracticed?: () => void } = {
                   : "Get a one-minute lesson for this letter."}
               </p>
               <button onClick={() => void fetchLesson(selected)}
-                className="self-start min-h-[48px] rounded-[16px] bg-forest text-white font-bold text-[15px] px-5">
+                className="self-start min-h-[56px] rounded-[16px] bg-forest text-white font-bold text-[15px] px-5">
                 Letter lesson · Sarvam 105B
               </button>
             </>
@@ -321,28 +336,28 @@ export function LettersSection({ onPracticed }: { onPracticed?: () => void } = {
               </div>
               <div className="text-maroon font-extrabold text-[20px]">0:{String(rec.secs).padStart(2, "0")}</div>
               <button onClick={rec.stop}
-                className="bg-maroon text-white font-bold text-[16px] rounded-[16px] px-8 min-h-[52px]">
+                className="bg-maroon text-white font-bold text-[16px] rounded-[16px] px-8 min-h-[56px]">
                 DONE
               </button>
-              <button onClick={rec.cancel} className="text-muted font-semibold underline min-h-[44px]">Cancel</button>
+              <button onClick={rec.cancel} className="text-muted font-semibold underline min-h-[56px]">Cancel</button>
             </>
           ) : rec.state === "review" && rec.review ? (
             <>
               <button onClick={() => void playBlob("letter-review", rec.review!.blob)}
-                className="inline-flex items-center gap-2 font-bold text-maroon min-h-[48px]">
-                <span className="w-11 h-11 rounded-full bg-maroon text-white flex items-center justify-center">
+                className="inline-flex items-center gap-2 font-bold text-maroon min-h-[56px]">
+                <span className="w-12 h-12 rounded-full bg-maroon text-white flex items-center justify-center">
                   <Play size={18} weight="fill" />
                 </span>
                 Play it back · 0:{String(rec.review.dur).padStart(2, "0")}
               </button>
               {!grade && (
                 <button onClick={() => void gradeSpeak()} disabled={grading}
-                  className="bg-forest disabled:opacity-40 text-white font-bold text-[16px] rounded-[16px] px-8 min-h-[52px]">
+                  className="bg-forest disabled:opacity-40 text-white font-bold text-[16px] rounded-[16px] px-8 min-h-[56px]">
                   {grading ? "Checking with Saaras…" : "CHECK MY SOUND"}
                 </button>
               )}
               <button onClick={() => { setGrade(null); void rec.start(); }}
-                className="text-forest font-bold underline min-h-[44px]">
+                className="text-forest font-bold underline min-h-[56px]">
                 Say it again
               </button>
             </>

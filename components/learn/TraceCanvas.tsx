@@ -283,7 +283,7 @@ export function TraceCanvas({ letter, onScored }: {
   }
 
   const segBtn = (active: boolean) =>
-    `flex-1 min-h-[44px] rounded-[14px] font-bold text-[15px] transition-opacity duration-200 ${
+    `flex-1 min-h-[56px] rounded-[14px] font-bold text-[15px] transition-opacity duration-200 ${
       active ? "bg-maroon text-white" : "bg-white text-ink opacity-70"
     }`;
 
@@ -321,15 +321,15 @@ export function TraceCanvas({ letter, onScored }: {
       </div>
       <div className="flex gap-2">
         <button onClick={undo} disabled={strokeCount === 0}
-          className="flex-1 min-h-[48px] rounded-[16px] bg-white border-2 border-line font-bold text-[15px] disabled:opacity-40">
+          className="flex-1 min-h-[56px] rounded-[16px] bg-white border-2 border-line font-bold text-[15px] disabled:opacity-40">
           Undo stroke
         </button>
         <button onClick={clearAll} disabled={strokeCount === 0}
-          className="flex-1 min-h-[48px] rounded-[16px] bg-white border-2 border-line font-bold text-[15px] disabled:opacity-40">
+          className="flex-1 min-h-[56px] rounded-[16px] bg-white border-2 border-line font-bold text-[15px] disabled:opacity-40">
           Clear
         </button>
         <button onClick={check}
-          className="flex-[1.4] min-h-[48px] rounded-[16px] bg-forest text-white font-bold text-[15px]">
+          className="flex-[1.4] min-h-[56px] rounded-[16px] bg-forest text-white font-bold text-[15px]">
           Check my writing
         </button>
       </div>

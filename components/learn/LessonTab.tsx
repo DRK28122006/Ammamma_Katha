@@ -41,6 +41,12 @@ export function LessonTab({ lesson, role, sourceMsg, live, onComplete, onClose }
   const repeat = useRecorder(10);
   const reply = useRecorder(25);
   const isCorrect = picked !== null && picked.toLowerCase() === lesson.correct.toLowerCase();
+  const shuffledOptions = (() => {
+    const arr = [...lesson.options];
+    let seed = 0; for (const ch of lesson.id + lesson.word) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+    for (let i = arr.length - 1; i > 0; i--) { seed = (seed * 1103515245 + 12345) >>> 0; const j = seed % (i + 1); [arr[i], arr[j]] = [arr[j], arr[i]]; }
+    return arr;
+  })();
   const [nudgeKey, setNudgeKey] = useState(0);
   const hearKey = "lesson-hear";
   const hearPlaying = pb?.key === hearKey && pb.playing;
@@ -57,12 +63,12 @@ export function LessonTab({ lesson, role, sourceMsg, live, onComplete, onClose }
     }
     // Else labelled app voice: Bulbul when live, speechSynthesis in demo.
     const lang = lesson.learnLang === "telugu" ? "te-IN" : "en-IN";
-    const res = await apiSpeak(lesson.word, lang).catch(() => null);
+    const res = await apiSpeak(`${lesson.word}. ${lesson.word}.`, lang, "teacher").catch(() => null);
     if (res?.ok && res.data.audioBase64) {
       await playBlob(hearKey, base64ToBlob(res.data.audioBase64));
       return;
     }
-    await speakText(hearKey, lesson.word, lang);
+    await speakText(hearKey, `${lesson.word}. ${lesson.word}.`, lang, 0.62);
   }
 
   async function gradeRepeat() {
@@ -95,7 +101,7 @@ export function LessonTab({ lesson, role, sourceMsg, live, onComplete, onClose }
     rec: ReturnType<typeof useRecorder>,
     opts: { bigLabel: string; doneLabel: string },
   ) => (
-    <div className="text-center mt-8">
+    <div className="text-center mt-2 flex min-h-[220px] flex-col items-center justify-start">
       {rec.state === "recording" ? (
         <>
           <div className="relative w-[72px] h-[72px] mx-auto flex items-center justify-center mb-2">
@@ -124,7 +130,7 @@ export function LessonTab({ lesson, role, sourceMsg, live, onComplete, onClose }
             <span className="w-12 h-12 rounded-full bg-maroon text-white flex items-center justify-center"><Play size={20} weight="fill" /></span>
             {elder ? "వినండి" : "Play it back"} · 0:{String(rec.review.dur).padStart(2, "0")}
           </button>
-          <button onClick={() => void rec.start()} className="block mx-auto text-forest font-bold mt-4 underline min-h-[44px]">
+          <button onClick={() => void rec.start()} className="block mx-auto text-forest font-bold mt-4 underline min-h-[56px]">
             {elder ? "మళ్లీ చెప్పండి · Re-record" : "Re-record"}
           </button>
         </>
@@ -151,7 +157,7 @@ export function LessonTab({ lesson, role, sourceMsg, live, onComplete, onClose }
   return (
     <div className="min-h-full bg-paper flex flex-col">
       <BorderBand compact />
-      <div className="flex items-center gap-2 px-5 pt-2 max-w-[430px] mx-auto w-full">
+      <div className="sticky top-0 z-20 bg-paper/95 backdrop-blur shrink-0"><div className="mx-auto w-full max-w-[560px] flex items-center gap-2 px-4 sm:px-5 pt-2 pb-1">
         <button onClick={() => { stopPlayback(); onClose(); }} aria-label="Close lesson, progress is saved"
           className="w-12 h-12 rounded-[24px] bg-white flex items-center justify-center shrink-0"><X size={22} weight="bold" color="#17231d" /></button>
         <span className="flex-1 flex items-center justify-center gap-2" aria-label={`Step ${step} of 4`}>
@@ -163,21 +169,24 @@ export function LessonTab({ lesson, role, sourceMsg, live, onComplete, onClose }
         </span>
         <b className="text-[#7a4f00] text-[16px] font-extrabold inline-flex items-center gap-1" aria-label="20 experience points for this lesson"><StarIcon size={18} /> +20</b>
       </div>
+      <div className="mx-auto w-full max-w-[560px] px-4 sm:px-5 pb-2" aria-hidden>
+        <div className="h-2 rounded-full bg-line/50 overflow-hidden"><div className="h-full rounded-full bg-forest transition-all duration-300" style={{ width: `${step * 25}%` }} /></div>
+      </div></div>
 
-      <div key={step} className="px-5 pt-5 w-full max-w-[430px] mx-auto ak-page-in flex flex-col gap-5">
+      <div key={step} ref={(el) => { if (el) el.scrollTop = 0; }} className="mx-auto w-full max-w-[560px] px-4 sm:px-5 pt-2.5 pb-4 ak-page-in flex flex-col gap-3 flex-1 min-h-0 overflow-y-auto [&>*:first-child]:mt-auto [&>*:last-child]:mb-auto">
         <p className="text-ink font-medium text-[14px] leading-[1.42]">
           {elder ? `దశ ${step} / 4` : `Step ${step} of 4`} · {["Hear", "Choose", "Repeat", "Reply"][step - 1]}
         </p>
-        <h2 className="font-extrabold leading-[1.42] text-ink text-[28px]" lang={elder ? "te" : "en"}>
+        <h2 className="font-extrabold leading-[1.3] text-ink text-[23px]" lang={elder ? "te" : "en"}>
           {step === 1 && (elder ? "ఈ పదం వినండి" : "Hear Ammamma's word")}
           {step === 2 && (elder ? "ఈ పదం అర్థం ఏమిటి?" : "What does Ammamma's word mean?")}
           {step === 3 && (elder ? "మీరు చెప్పండి" : "Now you say it")}
           {step === 4 && (elder ? "మనవడికి జవాబు చెప్పండి" : "Reply to Ammamma")}
         </h2>
 
-        <div className="bg-white rounded-[28px] px-5 py-4 text-center flex flex-col gap-2">
+        <div className="bg-white rounded-[24px] px-4 py-3 text-center flex flex-col gap-1 shrink-0 border border-line/50 shadow-sm">
           <div className="flex justify-center">
-            <CartoonAvatar role={elder ? "grandchild" : "ammamma"} size={96} talking={hearPlaying} smile={isCorrect || step === 4} />
+            <CartoonAvatar role={elder ? "grandchild" : "ammamma"} size={56} talking={hearPlaying} smile={isCorrect || step === 4} />
             {isCorrect && step === 2 && <span className="ak-bloom inline-block self-end -ml-3"><JasmineFlower size={36} /></span>}
           </div>
           <div>
@@ -186,7 +195,7 @@ export function LessonTab({ lesson, role, sourceMsg, live, onComplete, onClose }
                 className={`rounded-full text-white flex items-center justify-center shrink-0 w-14 h-14 ${elder ? "bg-indigo" : "bg-maroon"}`}>
                 {hearPlaying ? <Pause size={24} weight="fill" /> : <Play size={24} weight="fill" />}
               </button>
-              <span lang={lesson.learnLang === "telugu" ? "te" : "en"} className="text-[48px] font-extrabold text-maroon leading-[1.42]">{lesson.word}</span>
+              <span lang={lesson.learnLang === "telugu" ? "te" : "en"} className="text-[38px] font-extrabold text-maroon leading-[1.3] break-words min-w-0">{lesson.word}</span>
             </div>
             <p className="text-ink text-[16px] font-medium leading-[1.42] mt-1">
               {sourceMsg?.audioId
@@ -197,8 +206,8 @@ export function LessonTab({ lesson, role, sourceMsg, live, onComplete, onClose }
         </div>
 
         {step === 2 && (
-          <div className="flex flex-col gap-3">
-            {lesson.options.map((o) => {
+          <div className="flex flex-col gap-2.5 w-full" role="group" aria-label="Choose the meaning">
+            {shuffledOptions.map((o) => {
               const isThisCorrect = isCorrect && o.toLowerCase() === lesson.correct.toLowerCase();
               const wasWrong = wrongPicks.includes(o);
               const state = isThisCorrect ? "border-forest bg-palegreen" :
@@ -209,8 +218,9 @@ export function LessonTab({ lesson, role, sourceMsg, live, onComplete, onClose }
                     if (o.toLowerCase() === lesson.correct.toLowerCase()) setPicked(o);
                     else { setWrongPicks((w) => [...new Set([...w, o])]); setNudgeKey((k) => k + 1); }
                   }}
-                  lang={elder ? "te" : "en"}
-                  className={`border-2 ${isThisCorrect || wasWrong ? "" : "border-line bg-white"} rounded-[18px] p-[18px] text-left font-bold text-[20px] leading-[1.42] text-ink flex justify-between items-center gap-2 min-h-[56px] w-full ${state} ${wasWrong ? "ak-nudge" : ""}`}>
+                  lang={lesson.learnLang === "telugu" ? "en" : "te"}
+                  aria-pressed={isThisCorrect}
+                  className={`border-2 ${isThisCorrect || wasWrong ? "" : "border-line bg-white"} rounded-[18px] px-[18px] py-3 text-left font-bold text-[21px] leading-[1.35] text-ink flex justify-between items-center gap-2 min-h-[56px] w-full active:scale-[0.99] ${state} ${wasWrong ? "ak-nudge" : ""}`}>
                   <span>{o}</span>
                   {isThisCorrect && (
                     <span className="inline-flex items-center gap-1 text-[14px] font-extrabold text-forest">
@@ -236,8 +246,8 @@ export function LessonTab({ lesson, role, sourceMsg, live, onComplete, onClose }
                 {grading ? "Checking…" : elder ? "చూడండి · CHECK" : "CHECK MY PRONUNCIATION"}
               </button>
             )}
-            {grade && <p className="text-center font-extrabold text-[18px] leading-[1.42] text-forest bg-palegreen rounded-[20px] px-[18px] py-5 mt-5" lang={elder ? "te" : "en"}>{grade}</p>}
-            <button onClick={() => setStep(4)} className="block mx-auto text-muted font-bold text-[16px] mt-4 underline min-h-[44px]">
+            {grade && <p className="text-center font-extrabold text-[18px] leading-[1.42] text-forest bg-palegreen rounded-[20px] px-[18px] py-4 mt-4" role="status" lang={elder ? "te" : "en"}>{grade}</p>}
+            <button onClick={() => setStep(4)} className="block mx-auto text-muted font-bold text-[16px] mt-4 underline min-h-[56px]">
               {elder ? "దాటవేయండి · Skip" : "Skip"}
             </button>
           </>
@@ -258,26 +268,33 @@ export function LessonTab({ lesson, role, sourceMsg, live, onComplete, onClose }
         )}
       </div>
 
-      <div className="px-5 pb-8 pt-5 transition-colors duration-300">
-        <div className={`max-w-[430px] mx-auto ${step === 2 && isCorrect ? "bg-palegreen rounded-[20px] px-[18px] py-5 flex flex-col gap-4" : ""}`}>
+      <div className="sticky bottom-0 z-10 bg-paper/95 backdrop-blur px-4 sm:px-5 pb-[calc(12px+var(--ak-safe-bottom,0px))] pt-2.5 transition-colors duration-300 shrink-0">
+        <div className={`mx-auto w-full max-w-[560px] ${step === 2 && isCorrect ? "bg-palegreen rounded-[20px] px-4 py-3.5 flex flex-col gap-3" : ""}`}>
           {step === 2 && isCorrect && (
             <p className="font-extrabold text-[18px] leading-[1.42] text-forest" lang={elder ? "te" : "en"}>
               ✓ {elder ? `సరైనది! ${lesson.word} = ${lesson.meaning}` : `Correct! ${lesson.word} = ${lesson.meaning}`}
             </p>
           )}
           {step === 2 && !isCorrect && wrongPicks.length > 0 && (
-            <p className="font-bold text-[18px] leading-[1.42] mb-4 bg-peach text-maroon rounded-[20px] px-[18px] py-5" lang={elder ? "te" : "en"} role="status">
+            <p className="font-bold text-[16px] leading-[1.42] mb-3 bg-peach text-maroon rounded-[20px] px-[18px] py-3.5" lang={elder ? "te" : "en"} role="status">
               {elder
                 ? `అది కాదు, పరవాలేదు. మళ్లీ ప్రయత్నించండి — ${lesson.word} అంటే ఏమిటో వినండి.`
                 : `Not that one — no problem. Listen to “${lesson.word}” again and try another.`}
+            </p>
+          )}
+          {step === 2 && !isCorrect && wrongPicks.length === 0 && (
+            <p className="text-center font-bold text-[15px] leading-[1.42] text-muted mb-2" role="status">
+              {elder ? "సరైన అర్థం ఎంచుకోండి" : "Tap the meaning of the word above to continue"}
             </p>
           )}
           {step < 4 ? (
             <button
               disabled={(step === 2 && !isCorrect) || (step === 3 && !grade)}
               onClick={() => { stopPlayback(); setStep(step + 1); }}
-              className="w-full bg-forest disabled:opacity-40 text-white font-bold text-[18px] leading-[1.28] rounded-[18px] px-4 py-[14px] min-h-[56px] flex items-center justify-center">
-              {elder ? "తర్వాత · Continue" : "Continue"}
+              className={`w-full font-bold text-[18px] leading-[1.28] rounded-[18px] px-4 py-[14px] min-h-[56px] flex items-center justify-center transition ${(step === 2 && !isCorrect) || (step === 3 && !grade) ? "bg-white border-2 border-line text-muted" : "bg-forest text-white shadow-lg shadow-forest/25 active:scale-[0.99]"}`}>
+              {step === 2 && !isCorrect
+                ? (elder ? "ముందు ఎంచుకోండి · Pick one first" : "Pick the meaning first")
+                : elder ? "తర్వాత · Continue" : "Continue"}
             </button>
           ) : (
             <div className="flex flex-col gap-3">

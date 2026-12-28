@@ -45,35 +45,35 @@ export function LearnTab({ xp, streak, freeze, words, learnDays, freezeUsedDays,
   return (
     <div className="w-full">
       <BorderBand compact />
-      <div className="px-5 pt-2 pb-8 max-w-[430px] mx-auto w-full flex flex-col gap-5">
+      <div className="ak-col px-4 sm:px-5 pt-3 pb-8 flex flex-col gap-4">
       {/* Real passed state only (fresh learner: 0 / 0 / 0), custom SVG icons. */}
       <StatPills streak={streak} xp={xp} freeze={freeze} />
       <div className="flex gap-2" role="tablist" aria-label="Learn section">
         <button role="tab" aria-selected={view === "words"} onClick={() => setView("words")}
-          className={`flex-1 min-h-[48px] rounded-[16px] font-bold text-[16px] transition-opacity duration-200 ${view === "words" ? "bg-forest text-white" : "bg-white text-ink opacity-70"}`}>
+          className={`flex-1 min-h-[56px] rounded-[16px] font-bold text-[16px] transition-opacity duration-200 ${view === "words" ? "bg-forest text-white" : "bg-white text-ink opacity-70"}`}>
           Words
         </button>
         <button role="tab" aria-selected={view === "letters"} onClick={() => setView("letters")}
-          className={`flex-1 min-h-[48px] rounded-[16px] font-bold text-[16px] transition-opacity duration-200 ${view === "letters" ? "bg-maroon text-white" : "bg-white text-ink opacity-70"}`}>
+          className={`flex-1 min-h-[56px] rounded-[16px] font-bold text-[16px] transition-opacity duration-200 ${view === "letters" ? "bg-maroon text-white" : "bg-white text-ink opacity-70"}`}>
           Letters · <span lang="te">అక్షరాలు</span>
         </button>
       </div>
       {view === "letters" ? (
         <div className="ak-page-in"><LettersSection onPracticed={onLetterPracticed} /></div>
       ) : (
-      <div className="ak-page-in flex flex-col gap-5">
-      <h2 className="text-[30px] font-extrabold leading-[1.42] text-maroon">Words from Ammamma</h2>
+      <div className="ak-page-in flex flex-col gap-4">
+      <h2 className="text-[27px] font-extrabold leading-[1.3] text-maroon">Words from Ammamma</h2>
       <p className="text-ink text-[16px] font-medium leading-[1.42]">
         Every voice note adds a word to your path. Streak is for lessons. Chatting is always free.
       </p>
-      <div className="flex gap-1 items-center" aria-label={`${streak} day learning streak`}>
+      <div className="grid grid-cols-7 max-w-[430px] items-center" aria-label={`${streak} day learning streak`}>
         {last7.map((d) => {
           const learned = learnDays.includes(d);
           const frozen = freezeUsedDays.includes(d);
           return (
             <span key={d} title={d}
-              className="flex items-center justify-center shrink-0">
-              {learned ? <JasmineFlower size={46} /> : frozen ? <Snowflake size={28} weight="fill" color="#154a75" /> : <JasmineBud size={46} />}
+              className="flex items-center justify-center min-w-0">
+              {learned ? <JasmineFlower size={42} /> : frozen ? <Snowflake size={28} weight="fill" color="#154a75" /> : <JasmineBud size={42} />}
               
             </span>
           );

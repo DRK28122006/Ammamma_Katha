@@ -165,7 +165,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
   }, [chapter?.id, entries.map((m) => m.id).join(",")]);
 
   const nextChapterSection = (
-    <section aria-label="Next chapter forming" className="border-t-2 border-line pt-[26px] flex flex-col gap-4">
+    <section aria-label="Next chapter forming" className="border-t-2 border-line pt-5 flex flex-col gap-3.5">
       <div>
         <h3 className="font-extrabold text-[22px] leading-[1.42] text-maroon">Next chapter forming</h3>
         <p className="text-muted text-[16px] font-medium leading-[1.42] mt-1">
@@ -175,7 +175,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
       </div>
 
       {threadsReady.map((t) => (
-        <div key={t.thread} className="bg-white rounded-[22px] px-[18px] py-5 flex flex-col gap-2">
+        <div key={t.thread} className="bg-white rounded-[20px] px-4 py-4 flex flex-col gap-2">
           <ProgressGarland count={t.count} goal={CHAPTER_GOAL} thread={t.thread} />
           <p className="text-center font-extrabold text-[18px] leading-[1.42] text-forest">
             {Math.min(t.count, CHAPTER_GOAL)} of {CHAPTER_GOAL} notes — ready
@@ -191,7 +191,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
       ))}
 
       {forming.map((t) => (
-        <div key={t.thread} className="bg-white rounded-[22px] px-[18px] py-5 flex flex-col gap-2">
+        <div key={t.thread} className="bg-white rounded-[20px] px-4 py-4 flex flex-col gap-2">
           <ProgressGarland count={t.count} goal={CHAPTER_GOAL} thread={t.thread} />
           <p className="text-center font-extrabold text-[18px] leading-[1.42] text-maroon">
             {Math.min(t.count, CHAPTER_GOAL)} of {CHAPTER_GOAL} notes to next chapter
@@ -202,7 +202,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
           </p>
           {onOpenChat && (
             <button onClick={onOpenChat}
-              className="mt-2 w-full bg-white text-forest font-bold text-[16px] rounded-[18px] px-4 py-[12px] min-h-[52px] border-2 border-forest">
+              className="mt-2 w-full bg-white text-forest font-bold text-[16px] rounded-[18px] px-4 py-[12px] min-h-[56px] border-2 border-forest">
               Send a voice note
             </button>
           )}
@@ -210,7 +210,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
       ))}
 
       {threadsReady.length === 0 && forming.length === 0 && (
-        <div className="bg-white rounded-[22px] px-[18px] py-5 flex flex-col gap-2">
+        <div className="bg-white rounded-[20px] px-4 py-4 flex flex-col gap-2">
           <ProgressGarland count={0} goal={CHAPTER_GOAL} />
           <p className="text-center font-extrabold text-[18px] leading-[1.42] text-maroon">
             0 of {CHAPTER_GOAL} notes to next chapter
@@ -220,7 +220,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
           </p>
           {onOpenChat && (
             <button onClick={onOpenChat}
-              className="mt-2 w-full bg-white text-forest font-bold text-[16px] rounded-[18px] px-4 py-[12px] min-h-[52px] border-2 border-forest">
+              className="mt-2 w-full bg-white text-forest font-bold text-[16px] rounded-[18px] px-4 py-[12px] min-h-[56px] border-2 border-forest">
               Send a voice note
             </button>
           )}
@@ -234,7 +234,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
       <div className="w-full">
         <KathaStyles />
         <BorderBand compact />
-        <div className="px-5 py-8 max-w-[430px] mx-auto w-full flex flex-col gap-5">
+        <div className="ak-col ak-col--wide px-4 sm:px-5 py-6 flex flex-col gap-4">
           <div className="text-center flex flex-col gap-3">
             <BookOpen size={44} weight="fill" color="#14523b" className="mx-auto" />
             <h2 className="text-[24px] font-extrabold leading-[1.42] text-maroon">Your first chapter is forming</h2>
@@ -262,19 +262,19 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
     <div className="w-full">
       <KathaStyles />
       <BorderBand compact />
-      <div className="max-w-[430px] mx-auto w-full">
-      <div className="px-5 pt-2 flex items-center justify-center gap-4">
-        <CartoonAvatar role="ammamma" size={130} talking={playingIdx !== null && !paused} smile />
-        <CartoonAvatar role="grandchild" size={100} smile />
+      <div className="ak-col ak-col--wide">
+      <div className="px-4 sm:px-5 pt-3 flex items-center justify-center gap-4">
+        <CartoonAvatar role="ammamma" size={104} talking={playingIdx !== null && !paused} smile />
+        <CartoonAvatar role="grandchild" size={84} smile />
       </div>
-      <div key={chapter.id} className="ak-fade-in px-5 pt-5 pb-8 flex flex-col gap-5">
+      <div key={chapter.id} className="ak-fade-in px-4 sm:px-5 pt-4 pb-8 flex flex-col gap-4">
         <div className="flex gap-2 flex-wrap">
           {displayed.map((c) => (
             <button key={c.id} onClick={() => { stopChapter(); setOpenId(c.id); }}
               aria-current={c.id === chapter.id ? "true" : undefined}
-              className={`px-[14px] py-2 min-h-[44px] rounded-[24px] text-[14px] font-bold leading-[1.28] whitespace-nowrap ${
+              className={`px-[14px] py-2 min-h-[56px] rounded-[24px] text-[14px] font-bold leading-[1.28] whitespace-nowrap ${
                 c.id === chapter.id ? "bg-forest text-white" : "bg-white text-ink"}`}>
-              {(c.seeded || c.isSample) ? `Sample story · ${c.title}` : `Chapter ${realChapters.indexOf(c) + 1} · ${c.title}`}
+              {(c.seeded || c.isSample) ? `Sample story · ${c.title.replace(/^Sample · /, "")}` : `Chapter ${realChapters.indexOf(c) + 1} · ${c.title}`}
             </button>
           ))}
         </div>
@@ -299,12 +299,12 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
             isSample ? "bg-peach text-gold" : "bg-palegreen text-forest"}`}>
             {isSample ? "SAMPLE STORY" : "FROM YOUR VOICE NOTES"}
           </span>
-          <h2 className="text-[28px] font-extrabold leading-[1.42] text-maroon">
-            {chapter.title} <span lang="te">· {chapter.titleTelugu}</span>
+          <h2 className="text-[26px] font-extrabold leading-[1.35] text-maroon">
+            {chapter.title.replace(/^Sample · /, "")} <span lang="te">· {chapter.titleTelugu}</span>
           </h2>
           <p className="text-ink text-[16px] font-medium leading-[1.42]">
             {isSample
-              ? "Sample story — labelled app voice. Your real chapters form from your own voice notes."
+              ? "Labelled app voice. Your real chapters form from your own voice notes."
               : `${entries.length} voice notes from “${chapter.thread}”, strung into one chapter in the order they were spoken. Told in Ammamma's words, translated for you.`}
             {" "}About {totalSec}s
             {realVoiceCount > 0
@@ -314,7 +314,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
         </div>
 
         {/* The garland: one flower per note, in spoken order. Tap to play from there. */}
-        <div className="bg-white rounded-[22px] px-3 pt-4 pb-3">
+        <div className="bg-white rounded-[22px] px-3 pt-4 pb-3 w-full max-w-[520px] mx-auto">
           <MemoryGarland items={garlandItems} onPick={playFrom} animateKey={chapter.id}
             ariaLabel={`${entries.length} voice notes strung into the chapter ${chapter.title}. Tap a flower to play from that note.`} />
           <p className="text-center text-muted text-[13px] font-semibold leading-[1.42] px-2" aria-live="polite">
@@ -331,7 +331,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
               {wordTags.map((m) => (
                 <button key={m.id} onClick={() => setWordOpen(m)}
                   aria-label={`Open word ${m.lesson!.word} with audio`}
-                  className="inline-flex items-center gap-1.5 text-[14px] font-bold leading-[1.28] text-ink bg-palegreen rounded-[24px] px-[14px] py-2 min-h-[44px]">
+                  className="inline-flex items-center gap-1.5 text-[14px] font-bold leading-[1.28] text-ink bg-palegreen rounded-[24px] px-[14px] py-2 min-h-[56px]">
                   <JasmineFlower size={16} />
                   <span lang={m.lesson!.learnLang === "telugu" ? "te" : "en"}>{m.lesson!.word}</span>
                   = {m.lesson!.meaning}
@@ -342,8 +342,8 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
         )}
 
         {/* Notes on their string, top to bottom, in playback order. */}
-        <div className="relative flex flex-col gap-[26px]">
-          <span aria-hidden className="absolute left-[17px] top-6 bottom-6 w-[2px] rounded-full bg-line" />
+        <div className="relative grid gap-4 lg:grid-cols-2">
+          <span aria-hidden className="absolute left-[17px] top-6 bottom-6 w-[2px] rounded-full bg-line lg:hidden" />
           {entries.map((m, i) => (
             <div key={m.id} className="relative flex gap-2 items-start">
               <span className="relative z-10 w-[36px] shrink-0 flex justify-center pt-4 bg-transparent">
@@ -355,38 +355,38 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
                 aria-label={`Play chapter from note ${i + 1}`}
                 onClick={() => playFrom(i)}
                 onKeyDown={(e) => { if (e.key === "Enter") playFrom(i); }}
-                className={`cursor-pointer flex-1 min-w-0 text-left rounded-[22px] px-[18px] py-5 flex flex-col gap-4 transition-colors duration-300 ${
+                className={`cursor-pointer flex-1 min-w-0 text-left rounded-[20px] px-4 py-4 flex flex-col gap-3 transition-colors duration-300 ${
                   playingIdx === i ? "bg-peach" : "bg-white"}`}>
                 <span className={`text-[14px] font-bold leading-[1.42] ${
                   m.sender === "ammamma" ? "text-maroon" : "text-indigo"}`}>
                   Note {i + 1} · {m.sender === "ammamma" ? "Ammamma" : "You"} · 0:{String(m.durationSec).padStart(2, "0")}
                   {m.audioId ? " · real voice" : " · app voice"}
                 </span>
-                <span className="block rounded-[16px] bg-paper px-[18px] py-4">
-                  <span className="block text-[14px] font-bold leading-[1.42] text-maroon mb-3">{m.audioId ? "Real voice" : "App voice"}</span>
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span className="w-12 h-12 rounded-full bg-maroon text-white flex items-center justify-center shrink-0">
+                <span className="block rounded-[14px] bg-paper px-3 py-3">
+                  <span className="block text-[12px] font-bold leading-[1.35] text-maroon mb-1.5">{m.audioId ? "Real voice" : "App voice"}</span>
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <span className="w-14 h-14 rounded-full bg-maroon text-white flex items-center justify-center shrink-0">
                       {playingIdx === i && !paused ? <Pause size={20} weight="fill" /> : <Play size={20} weight="fill" />}
                     </span>
                     <span className="inline-flex items-center gap-[2px] flex-1 min-w-0 overflow-hidden" aria-hidden>
                       {[10,18,26,14,30,20,12,28,17,11,23,30,16,26,12,21,15,29,19,11,24,16,27,14,22,12,28,18,10,25,15,29,13,20,11,24].map((h, bi) => (
-                        <span key={bi} style={{ height: h }} className="w-[2.5px] rounded-full bg-maroon inline-block shrink-0" />
+                        <span key={bi} style={{ height: h }} className="min-w-[1.5px] max-w-[2.5px] flex-1 rounded-full bg-maroon inline-block" />
                       ))}
                     </span>
                     <span className="text-[14px] font-medium shrink-0">0:{String(m.durationSec).padStart(2, "0")}</span>
-                    <span className="text-[14px] font-bold leading-[1.28] bg-peach rounded-[24px] px-[14px] py-2 min-h-[44px] min-w-[52px] flex items-center justify-center shrink-0">1x</span>
+                    <span className="text-[13px] font-bold leading-[1.28] bg-peach rounded-full px-3 py-1.5 min-h-[48px] min-w-[52px] flex items-center justify-center shrink-0">1x</span>
                   </span>
                 </span>
-                <span lang={m.language === "telugu" ? "te" : "en"} className="block font-bold text-[18px] leading-[1.42]">
+                <span lang={m.language === "telugu" ? "te" : "en"} className="block font-bold text-[17px] leading-[1.4]">
                   {m.transcript}
                 </span>
-                <span lang={m.language === "telugu" ? "en" : "te"} className="block text-ink font-medium text-[16px] leading-[1.42]">
+                <span lang={m.language === "telugu" ? "en" : "te"} className="block text-ink font-medium text-[15px] leading-[1.4]">
                   {m.translation}
                 </span>
                 {m.lesson && (
                   <button onClick={(e) => { e.stopPropagation(); setWordOpen(m); }}
                     aria-label={`Open word ${m.lesson.word} with audio`}
-                    className="inline-flex items-center self-start gap-1.5 text-[14px] font-bold leading-[1.28] text-ink bg-palegreen rounded-[24px] px-[14px] py-2 min-h-[44px]">
+                    className="inline-flex items-center self-start gap-1.5 text-[14px] font-bold leading-[1.28] text-ink bg-palegreen rounded-[24px] px-[14px] py-2 min-h-[56px]">
                     {m.lesson.word} = {m.lesson.meaning}
                   </button>
                 )}
@@ -396,7 +396,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
         </div>
 
         <button onClick={togglePlay}
-          className="w-full bg-forest text-white font-bold text-[18px] leading-[1.28] rounded-[18px] px-4 py-[14px] min-h-[56px] inline-flex items-center justify-center gap-2">
+          className="lg:sticky lg:bottom-3 z-10 w-full bg-forest text-white font-bold text-[17px] leading-[1.28] rounded-[18px] px-4 py-3 min-h-[56px] inline-flex items-center justify-center gap-2 shadow-lg shadow-forest/25">
           {playingIdx !== null && !paused ? <Pause size={20} weight="fill" /> : <Play size={20} weight="fill" />}
           {playingIdx === null ? "PLAY CHAPTER" : paused ? "RESUME CHAPTER" : "PAUSE CHAPTER"}
         </button>
@@ -414,7 +414,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
             Sample story — real chapters stay private until Ammamma approves sharing.
           </p>
         ) : (
-          <section aria-label="Ammamma's approval" className="bg-white rounded-[22px] px-[18px] py-5 flex flex-col gap-4">
+          <section aria-label="Ammamma's approval" className="bg-white rounded-[20px] px-4 py-4 flex flex-col gap-3.5">
             <div className="flex items-center gap-3">
               <CartoonAvatar role="ammamma" size={52} smile />
               <div className="min-w-0">
@@ -424,7 +424,9 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
                     ? "She said yes — this story may be shared."
                     : chapter.status === "pending"
                       ? "Waiting for her choice in her view."
-                      : "Private to your pair until she says yes."}
+                      : chapter.status === "private"
+                        ? "Ammamma said keep it between you two."
+                        : "Private to your pair until she says yes."}
                 </p>
               </div>
             </div>
@@ -448,7 +450,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
             </div>
             {chapter.status === "approved" ? (
               <p className="text-center text-forest font-bold text-[16px] leading-[1.42] inline-flex items-center gap-1.5 w-full justify-center">
-                <CheckCircle size={19} weight="fill" /> Shared with Ammamma’s approval
+                <CheckCircle size={19} weight="fill" /> Allowed to share — Ammamma approved
               </p>
             ) : chapter.status === "pending" ? (
               <p className="text-center text-muted text-[14px] font-medium leading-[1.42] inline-flex items-center gap-1.5 w-full justify-center">
@@ -459,7 +461,7 @@ export function KathaTab({ chapters, messages, threadsReady, onMakeChapter, onAs
               <>
                 <button onClick={() => onAskAmmamma(chapter)}
                   className="w-full bg-white text-forest font-bold text-[18px] rounded-[18px] px-4 py-[14px] min-h-[56px] border-2 border-forest">
-                  ASK AMMAMMA TO SHARE
+                  {chapter.status === "private" ? "ASK AGAIN LATER — HAND PHONE TO AMMAMMA" : "ASK AMMAMMA TO SHARE"}
                 </button>
                 <p className="text-center text-muted text-[14px] font-medium leading-[1.42] inline-flex items-center gap-1.5 w-full justify-center">
                   <LockKey size={15} weight="fill" className="shrink-0" />

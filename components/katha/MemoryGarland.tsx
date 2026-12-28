@@ -50,7 +50,7 @@ function FlowerShape({ kind, active, done }: { kind: GarlandItem["kind"]; active
     );
   }
   const petal = kind === "ammamma" ? "#ffffff" : "#ffebba";
-  const petalEdge = kind === "ammamma" ? "#c9b48a" : "#d9a441";
+  const petalEdge = kind === "ammamma" ? "#b9c4bc" : "#7a4f00";
   const centre = kind === "ammamma" ? "#7a1e3a" : "#154a75";
   return (
     <g opacity={done || active ? 1 : 0.92}>
