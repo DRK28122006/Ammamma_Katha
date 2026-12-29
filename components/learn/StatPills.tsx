@@ -63,18 +63,25 @@ export function StatPills({ streak, xp, freeze }: { streak: number; xp: number; 
   const s = Math.max(0, Math.floor(streak) || 0);
   const x = Math.max(0, Math.floor(xp) || 0);
   const f = Math.max(0, Math.floor(freeze) || 0);
+  // Text wraps instead of clipping: on a narrow phone each pill is
+  // ~100px, so "12 day streak" must be free to break over two lines.
   const pill =
-    "rounded-full px-2.5 py-2 min-h-[56px] inline-flex items-center justify-center gap-1 whitespace-nowrap min-w-0";
+    "rounded-[20px] px-2 py-2 min-h-[48px] flex items-center justify-center gap-1.5 min-w-0 text-center";
+  const icon = "shrink-0 inline-flex";
+  const text = "min-w-0 [overflow-wrap:anywhere]";
   return (
-    <div className="grid grid-cols-3 gap-1.5 text-[13px] sm:text-[14px] font-bold leading-[1.28]">
+    <div className="grid grid-cols-3 gap-2 w-full text-[13px] sm:text-[14px] font-bold leading-[1.35]">
       <span className={`${pill} bg-peach`} aria-label={`${s} day learning streak`}>
-        <FlameIcon /> {s} day streak
+        <span className={icon}><FlameIcon /></span>
+        <span className={text}>{s} days</span>
       </span>
       <span className={`${pill} bg-palegreen`} aria-label={`${x} experience points`}>
-        <StarIcon /> {x} XP
+        <span className={icon}><StarIcon /></span>
+        <span className={text}>{x} XP</span>
       </span>
       <span className={`${pill} bg-appvoice`} aria-label={`${f} streak freezes left`}>
-        <SnowflakeIcon /> {f} freeze{f === 1 ? "" : "s"}
+        <span className={icon}><SnowflakeIcon /></span>
+        <span className={text}>{f} freeze{f === 1 ? "" : "s"}</span>
       </span>
     </div>
   );

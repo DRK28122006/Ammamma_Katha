@@ -45,53 +45,54 @@ export function LearnTab({ xp, streak, freeze, words, learnDays, freezeUsedDays,
   return (
     <div className="w-full">
       <BorderBand compact />
-      <div className="ak-col px-4 sm:px-5 pt-3 pb-8 flex flex-col gap-4">
+      <div className="ak-col px-4 sm:px-5 pt-4 pb-10 flex flex-col gap-5 w-full min-w-0">
       {/* Real passed state only (fresh learner: 0 / 0 / 0), custom SVG icons. */}
       <StatPills streak={streak} xp={xp} freeze={freeze} />
-      <div className="flex gap-2" role="tablist" aria-label="Learn section">
-        <button role="tab" aria-selected={view === "words"} onClick={() => setView("words")}
-          className={`flex-1 min-h-[56px] rounded-[16px] font-bold text-[16px] transition-opacity duration-200 ${view === "words" ? "bg-forest text-white" : "bg-white text-ink opacity-70"}`}>
+      <div className="flex gap-2 w-full min-w-0" role="tablist" aria-label="Learn section">
+        <button type="button" role="tab" aria-selected={view === "words"} onClick={() => setView("words")}
+          className={`flex-1 min-w-0 min-h-[56px] rounded-[16px] px-2 py-2 font-bold text-[16px] leading-[1.4] whitespace-normal [overflow-wrap:anywhere] transition-opacity duration-200 ${view === "words" ? "bg-forest text-white" : "bg-white text-forest ring-2 ring-forest/40"}`}>
           Words
         </button>
-        <button role="tab" aria-selected={view === "letters"} onClick={() => setView("letters")}
-          className={`flex-1 min-h-[56px] rounded-[16px] font-bold text-[16px] transition-opacity duration-200 ${view === "letters" ? "bg-maroon text-white" : "bg-white text-ink opacity-70"}`}>
-          Letters · <span lang="te">అక్షరాలు</span>
+        <button type="button" role="tab" aria-selected={view === "letters"} onClick={() => setView("letters")}
+          className={`flex-1 min-w-0 min-h-[56px] rounded-[16px] px-2 py-2 font-bold text-[16px] leading-[1.4] whitespace-normal [overflow-wrap:anywhere] transition-opacity duration-200 ${view === "letters" ? "bg-maroon text-white" : "bg-white text-maroon ring-2 ring-maroon/40"}`}>
+          Letters
         </button>
       </div>
       {view === "letters" ? (
         <div className="ak-page-in"><LettersSection onPracticed={onLetterPracticed} /></div>
       ) : (
-      <div className="ak-page-in flex flex-col gap-4">
-      <h2 className="text-[27px] font-extrabold leading-[1.3] text-maroon">Words from Ammamma</h2>
-      <p className="text-ink text-[16px] font-medium leading-[1.42]">
-        Every voice note adds a word to your path. Streak is for lessons. Chatting is always free.
-      </p>
-      <div className="grid grid-cols-7 max-w-[430px] items-center" aria-label={`${streak} day learning streak`}>
+      <div className="ak-page-in flex flex-col gap-5 w-full min-w-0">
+      <div className="grid grid-cols-7 w-full items-start" aria-label={`${streak} day learning streak`}>
         {last7.map((d) => {
           const learned = learnDays.includes(d);
           const frozen = freezeUsedDays.includes(d);
+          const dayLetter = "SMTWTFS"[new Date(`${d}T12:00:00`).getDay()];
           return (
             <span key={d} title={d}
-              className="flex items-center justify-center min-w-0">
-              {learned ? <JasmineFlower size={42} /> : frozen ? <Snowflake size={28} weight="fill" color="#154a75" /> : <JasmineBud size={42} />}
-              
+              className="flex flex-col items-center justify-center min-w-0 gap-0.5">
+              <span className="flex items-center justify-center h-[42px]" aria-hidden>
+                {learned ? <JasmineFlower size={38} /> : frozen ? <Snowflake size={26} weight="fill" color="#154a75" /> : <JasmineBud size={38} />}
+              </span>
+              <span className="text-[11px] font-bold leading-[1.3] text-muted" aria-hidden>{dayLetter}</span>
+              <span className="sr-only">{d}{learned ? ", learned" : frozen ? ", freeze used" : ""}</span>
             </span>
           );
         })}
       </div>
-      <p className="text-[14px] font-medium leading-[1.42] text-ink">
-        {freeze} freeze days left · earn 1 every 3-day streak (max 2) · missed a day? Streak stays safe.
-      </p>
-      <button onClick={startReview}
-        className="w-full bg-forest text-white font-bold text-[18px] leading-[1.28] rounded-[18px] px-4 py-[14px] min-h-[56px] flex items-center justify-center">
-        {"Start today's lesson"}
-      </button>
-      {words.length > 0 && (
-        <p className="text-muted text-[14px] font-medium">
-          {words.length} word{words.length > 1 ? "s" : ""} learned from Ammamma&apos;s voice notes.
-        </p>
-      )}
-      <div>
+      <details className="text-[14px] font-medium leading-[1.55] text-ink">
+        <summary className="min-h-[48px] flex items-center cursor-pointer font-bold text-muted">How freezes work</summary>
+        <p className="pb-1">Earn 1 every 3-day streak (max 2). A freeze covers a missed day.</p>
+      </details>
+      {/* Sticky CTA: stays in thumb reach while the path scrolls under it. */}
+      <div className="sticky bottom-3 z-10 w-full">
+        <button type="button" onClick={startReview}
+          className="w-full bg-forest text-white font-bold text-[18px] leading-[1.4] rounded-[18px] px-4 py-3 min-h-[56px] flex items-center justify-center whitespace-normal text-center shadow-lg shadow-forest/30">
+          {WORDS.some((w) => !words.some((x) => x.id === w.id)) || due.length === 0
+            ? "Start today's lesson"
+            : "Review a due word"}
+        </button>
+      </div>
+      <div className="w-full min-w-0">
         <LearnPath words={words} onLesson={onLesson} bloomId={nextWord.id} />
       </div>
       </div>

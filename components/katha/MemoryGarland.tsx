@@ -17,8 +17,10 @@ export type GarlandItem = {
   key: string;
   /** ammamma = white jasmine, grandchild = turmeric flower, bud = note still to come */
   kind: "ammamma" | "grandchild" | "bud";
-  /** currently playing */
+  /** currently playing (or paused on this note) */
   active?: boolean;
+  /** active note is paused: ring stays, dashed, so the place is not lost */
+  paused?: boolean;
   /** already played in this run */
   done?: boolean;
   label: string;
@@ -40,7 +42,7 @@ function pointOnString(t: number): { x: number; y: number } {
   };
 }
 
-function FlowerShape({ kind, active, done }: { kind: GarlandItem["kind"]; active?: boolean; done?: boolean }) {
+function FlowerShape({ kind, active, done, paused }: { kind: GarlandItem["kind"]; active?: boolean; done?: boolean; paused?: boolean }) {
   if (kind === "bud") {
     return (
       <g opacity={0.85}>
@@ -54,7 +56,7 @@ function FlowerShape({ kind, active, done }: { kind: GarlandItem["kind"]; active
   const centre = kind === "ammamma" ? "#7a1e3a" : "#154a75";
   return (
     <g opacity={done || active ? 1 : 0.92}>
-      {active && <circle r={19} fill="none" stroke="#7a1e3a" strokeWidth={2} className="akk-ring" />}
+      {active && <circle r={19} fill="none" stroke="#7a1e3a" strokeWidth={2} strokeDasharray={paused ? "4 3" : undefined} className={paused ? undefined : "akk-ring"} />}
       {[0, 72, 144, 216, 288].map((deg) => (
         <ellipse key={deg} cx={0} cy={-8.5} rx={5.6} ry={8.5}
           fill={petal} stroke={petalEdge} strokeWidth={1.2}
@@ -67,13 +69,13 @@ function FlowerShape({ kind, active, done }: { kind: GarlandItem["kind"]; active
 }
 
 /** Small single flower/bead, e.g. on the vertical string beside each note card. */
-export function FlowerBead({ kind, active = false, done = false, size = 34 }: {
-  kind: GarlandItem["kind"]; active?: boolean; done?: boolean; size?: number;
+export function FlowerBead({ kind, active = false, done = false, paused = false, size = 34 }: {
+  kind: GarlandItem["kind"]; active?: boolean; done?: boolean; paused?: boolean; size?: number;
 }) {
   return (
     <svg width={size} height={size} viewBox="-22 -22 44 44" aria-hidden
       className={`shrink-0 transition-transform duration-300 ${active ? "scale-125" : "scale-100"}`}>
-      <FlowerShape kind={kind} active={active} done={done} />
+      <FlowerShape kind={kind} active={active} done={done} paused={paused} />
     </svg>
   );
 }
@@ -86,7 +88,15 @@ export function MemoryGarland({ items, onPick, ariaLabel, animateKey }: {
   /** Change to replay the stringing animation (e.g. chapter id). */
   animateKey?: string;
 }) {
-  const n = Math.max(items.length, 1);
+  // Dedupe by key (first wins): a duplicated sample/seeded note must never
+  // string the same flower twice or collide React keys.
+  const seenKeys = new Set<string>();
+  const uniqueItems = items.filter((item) => {
+    if (seenKeys.has(item.key)) return false;
+    seenKeys.add(item.key);
+    return true;
+  });
+  const n = Math.max(uniqueItems.length, 1);
   const flowerScale = n <= 5 ? 1 : n <= 8 ? 0.85 : 0.7;
   return (
     <svg key={animateKey} viewBox={`0 0 ${W} ${H}`} role="group" aria-label={ariaLabel}
@@ -96,7 +106,7 @@ export function MemoryGarland({ items, onPick, ariaLabel, animateKey }: {
         fill="none" stroke="#14523b" strokeWidth={2.2} strokeLinecap="round"
         pathLength={1} className="akk-string" opacity={0.75} />
       <g className="akk-sway">
-        {items.map((item, i) => {
+        {uniqueItems.map((item, i) => {
           const t = n === 1 ? 0.5 : i / (n - 1);
           const { x, y } = pointOnString(t);
           const pickable = !!onPick && item.kind !== "bud";
@@ -107,6 +117,7 @@ export function MemoryGarland({ items, onPick, ariaLabel, animateKey }: {
                     role: "button" as const,
                     tabIndex: 0,
                     "aria-label": item.label,
+                    "aria-pressed": item.active ? !item.paused : undefined,
                     onClick: () => onPick(i),
                     onKeyDown: (e: React.KeyboardEvent) => {
                       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(i); }
@@ -118,8 +129,8 @@ export function MemoryGarland({ items, onPick, ariaLabel, animateKey }: {
               {/* generous invisible tap target around the flower */}
               <circle r={21} fill="transparent" />
               <g className="akk-pop" style={{ animationDelay: `${120 + i * 150}ms` }}>
-                <g className={item.active ? "akk-active-flower" : undefined}>
-                  <FlowerShape kind={item.kind} active={item.active} done={item.done} />
+                <g className={item.active && !item.paused ? "akk-active-flower" : undefined}>
+                  <FlowerShape kind={item.kind} active={item.active} done={item.done} paused={item.paused} />
                 </g>
               </g>
               <text y={30} textAnchor="middle" fontSize={11} fontWeight={700}

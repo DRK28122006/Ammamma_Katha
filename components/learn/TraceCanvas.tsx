@@ -7,10 +7,12 @@ import type { TeluguLetter } from "./letters-data";
 // - Trace mode: the letter is shown faint with guide lines, a start dot and
 //   a direction arrow; the learner draws over it with finger or mouse.
 // - Write mode: the guide fades out and the learner writes from memory.
-// "Check my writing" really scores the strokes: the guide glyph is rendered
+// "Check" really scores the strokes: the guide glyph is rendered
 // offscreen, its ink pixels are sampled, and we measure how much of that ink
 // the learner's strokes covered (and how much stray ink fell outside it).
 // This is shape coverage, not handwriting recognition — labelled as such.
+// Clear wipes committed + in-progress strokes and the score; switching
+// trace/write also starts a fresh page so neither mode leaks into the other.
 
 type Point = { x: number; y: number };
 type Stroke = Point[];
@@ -58,6 +60,7 @@ export function TraceCanvas({ letter, onScored }: {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<Stroke[]>([]);
   const currentRef = useRef<Stroke | null>(null);
+  const activePointerRef = useRef<number | null>(null);
   const [mode, setMode] = useState<"trace" | "write">("trace");
   const [strokeCount, setStrokeCount] = useState(0);
   const [result, setResult] = useState<{ score: number; note: string } | null>(null);
@@ -66,12 +69,25 @@ export function TraceCanvas({ letter, onScored }: {
   useEffect(() => {
     strokesRef.current = [];
     currentRef.current = null;
+    activePointerRef.current = null;
     setStrokeCount(0);
     setResult(null);
     setMode("trace");
     redraw();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [letter.id]);
+
+  // The guide glyph must be drawn/sampled in the real display font, and
+  // the backing store must follow devicePixelRatio changes (rotation,
+  // zoom): redraw once fonts land and on resize, preserving strokes.
+  useEffect(() => {
+    let live = true;
+    document.fonts?.ready.then(() => { if (live) redraw(); }).catch(() => undefined);
+    const onResize = () => redraw();
+    window.addEventListener("resize", onResize);
+    return () => { live = false; window.removeEventListener("resize", onResize); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   function redraw() {
     const canvas = canvasRef.current;
@@ -174,8 +190,11 @@ export function TraceCanvas({ letter, onScored }: {
 
   useEffect(() => { redraw(); }); // keep canvas in sync with mode/result renders
 
-  function pos(e: React.PointerEvent): Point {
-    const rect = canvasRef.current!.getBoundingClientRect();
+  function pos(e: React.PointerEvent): Point | null {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
     return {
       x: Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width)),
       y: Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height)),
@@ -183,28 +202,63 @@ export function TraceCanvas({ letter, onScored }: {
   }
 
   function onDown(e: React.PointerEvent) {
+    // One drawing pointer at a time: a second finger/palm must not steal
+    // or discard the stroke already in progress.
+    if (!e.isPrimary || activePointerRef.current !== null) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const p = pos(e);
+    if (!p) return;
     e.preventDefault();
-    canvasRef.current?.setPointerCapture(e.pointerId);
-    currentRef.current = [pos(e)];
+    activePointerRef.current = e.pointerId;
+    try { canvasRef.current?.setPointerCapture(e.pointerId); } catch { /* capture optional */ }
+    currentRef.current = [p];
     setResult(null);
     redraw();
   }
   function onMove(e: React.PointerEvent) {
-    if (!currentRef.current) return;
-    const p = pos(e);
-    const last = currentRef.current[currentRef.current.length - 1];
-    if (Math.hypot(p.x - last.x, p.y - last.y) < 0.004) return;
-    currentRef.current.push(p);
-    redraw();
+    if (!currentRef.current || e.pointerId !== activePointerRef.current) return;
+    // Coalesced events keep fast strokes smooth instead of polygonal.
+    const events = typeof e.nativeEvent.getCoalescedEvents === "function"
+      ? e.nativeEvent.getCoalescedEvents()
+      : [e.nativeEvent];
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect?.width || !rect.height) return;
+    let changed = false;
+    for (const ev of events.length ? events : [e.nativeEvent]) {
+      const p = {
+        x: Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width)),
+        y: Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height)),
+      };
+      const last = currentRef.current[currentRef.current.length - 1];
+      if (Math.hypot(p.x - last.x, p.y - last.y) < 0.004) continue;
+      currentRef.current.push(p);
+      changed = true;
+    }
+    if (changed) redraw();
   }
-  function onUp() {
-    if (!currentRef.current) return;
-    if (currentRef.current.length > 1) {
-      strokesRef.current = [...strokesRef.current, currentRef.current];
+  function endStroke(commit: boolean) {
+    const stroke = currentRef.current;
+    currentRef.current = null;
+    const pointerId = activePointerRef.current;
+    activePointerRef.current = null;
+    if (pointerId !== null) {
+      try { canvasRef.current?.releasePointerCapture(pointerId); } catch { /* already released */ }
+    }
+    // A single tap is a real dot stroke (Telugu letters have dots/curves
+    // begun with a touch): keep and count it instead of discarding it.
+    if (commit && stroke && stroke.length >= 1) {
+      strokesRef.current = [...strokesRef.current, stroke];
       setStrokeCount(strokesRef.current.length);
     }
-    currentRef.current = null;
     redraw();
+  }
+  function onUp(e: React.PointerEvent) {
+    if (e.pointerId !== activePointerRef.current) return;
+    endStroke(true);
+  }
+  function onCancel(e: React.PointerEvent) {
+    if (e.pointerId !== activePointerRef.current) return;
+    endStroke(false); // interrupted gesture: discard the partial stroke
   }
 
   function undo() {
@@ -213,19 +267,42 @@ export function TraceCanvas({ letter, onScored }: {
     setResult(null);
     redraw();
   }
+
+  /**
+   * Clear really clears: committed strokes, a stroke still in progress
+   * (pointer capture released so the finger can't keep drawing into the
+   * fresh page), and the score — then the guide is redrawn on a blank page.
+   */
   function clearAll() {
     strokesRef.current = [];
     currentRef.current = null;
+    const pointerId = activePointerRef.current;
+    activePointerRef.current = null;
+    if (pointerId !== null) {
+      try { canvasRef.current?.releasePointerCapture(pointerId); } catch { /* already released */ }
+    }
     setStrokeCount(0);
     setResult(null);
     redraw();
   }
 
+  function switchMode(next: "trace" | "write") {
+    if (next === mode) return;
+    setMode(next);
+    // Fresh page per mode: traced strokes left visible would defeat
+    // "write from memory", and memory strokes under the guide would
+    // inflate the trace score.
+    clearAll();
+  }
+
   function check() {
     const ink = sampleGuideInk(letter.glyph);
-    const drawn: Point[] = strokesRef.current.flat();
+    const drawn: Point[] = [
+      ...strokesRef.current.flat(),
+      ...(currentRef.current ?? []),
+    ];
     if (!ink.length || drawn.length < 8) {
-      setResult({ score: 0, note: "Draw the letter first, then check." });
+      setResult({ score: 0, note: "Draw first." });
       return;
     }
     // Coverage: share of guide-ink samples near a drawn point.
@@ -272,12 +349,18 @@ export function TraceCanvas({ letter, onScored }: {
       return false;
     };
     const stray = drawn.filter((p) => !nearInk(p)).length / drawn.length;
-    const score = Math.max(0, Math.min(100, Math.round(covered * 100 - stray * 35)));
+    // F1 of coverage and precision (1 - stray): covering the letter by
+    // scribbling over the whole canvas scores low on precision and cannot
+    // pass; only strokes that follow the shape score high on both.
+    const precision = 1 - stray;
+    const f1 = covered + precision > 0 ? (2 * covered * precision) / (covered + precision) : 0;
+    const score = Math.max(0, Math.min(100, Math.round(f1 * 100)));
+    const guideHint = "Once more, slowly.";
     const note =
-      score >= 80 ? "Beautiful — that is the letter's shape." :
-      score >= 55 ? "Close! Follow the faint letter once more, slowly." :
-      score >= 30 ? "Getting there — start at the green dot and stay on the guide." :
-      "Try tracing right over the faint letter, curve by curve.";
+      score >= 80 ? "Beautiful." :
+      score >= 55 ? `Close! ${guideHint}` :
+      score >= 30 ? "Getting there — start at the top." :
+      (mode === "trace" ? "Trace over the faint letter." : "Try Trace once more.");
     setResult({ score, note });
     onScored?.(score);
   }
@@ -291,18 +374,16 @@ export function TraceCanvas({ letter, onScored }: {
     <div className="flex flex-col gap-3">
       <div className="flex gap-2" role="tablist" aria-label="Writing practice mode">
         <button role="tab" aria-selected={mode === "trace"} className={segBtn(mode === "trace")}
-          onClick={() => { setMode("trace"); setResult(null); }}>
-          Trace it
+          onClick={() => switchMode("trace")}>
+          Trace
         </button>
         <button role="tab" aria-selected={mode === "write"} className={segBtn(mode === "write")}
-          onClick={() => { setMode("write"); setResult(null); }}>
-          Write from memory
+          onClick={() => switchMode("write")}>
+          Write
         </button>
       </div>
-      <p className="text-[14px] font-medium leading-[1.42] text-ink">
-        {mode === "trace"
-          ? <>Start at the green dot <b>1</b>, follow the arrow around the top curve, then trace the whole letter.</>
-          : <>No guide this time — write <span lang="te" className="font-extrabold text-maroon">{letter.glyph}</span> from memory, between the dotted lines.</>}
+      <p className="text-[14px] font-semibold leading-[1.42] text-muted">
+        {mode === "trace" ? "Start at 1." : "From memory."}
       </p>
       <div className="mx-auto w-full max-w-[300px]">
         <canvas
@@ -316,16 +397,16 @@ export function TraceCanvas({ letter, onScored }: {
           onPointerDown={onDown}
           onPointerMove={onMove}
           onPointerUp={onUp}
-          onPointerCancel={onUp}
+          onPointerCancel={onCancel}
         />
       </div>
       <div className="flex gap-2">
         <button onClick={undo} disabled={strokeCount === 0}
-          className="flex-1 min-h-[56px] rounded-[16px] bg-white border-2 border-line font-bold text-[15px] disabled:opacity-40">
-          Undo stroke
+          className="flex-1 min-h-[56px] rounded-[16px] bg-white border-2 border-line font-bold text-[15px] text-ink disabled:bg-white disabled:text-maroon disabled:ring-2 disabled:ring-maroon disabled:border-golddeep/60">
+          Undo
         </button>
-        <button onClick={clearAll} disabled={strokeCount === 0}
-          className="flex-1 min-h-[56px] rounded-[16px] bg-white border-2 border-line font-bold text-[15px] disabled:opacity-40">
+        <button onClick={clearAll} disabled={strokeCount === 0 && !result}
+          className="flex-1 min-h-[56px] rounded-[16px] bg-white border-2 border-line font-bold text-[15px] text-ink disabled:bg-white disabled:text-maroon disabled:ring-2 disabled:ring-maroon disabled:border-golddeep/60">
           Clear
         </button>
         <button onClick={check}
@@ -335,10 +416,8 @@ export function TraceCanvas({ letter, onScored }: {
       </div>
       {result && (
         <p role="status" className="ak-page-in font-bold text-[16px] leading-[1.42] rounded-[18px] px-[18px] py-4 bg-palegreen text-forest">
-          {result.score}% shape match — {result.note}
-          <span className="block text-[13px] font-medium text-ink mt-1">
-            Shape-coverage check on this device, not handwriting recognition.
-          </span>
+          {result.score}% — {result.note}
+          <span className="block text-[13px] font-medium text-ink mt-1">Shape check only.</span>
         </p>
       )}
     </div>
