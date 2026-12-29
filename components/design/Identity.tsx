@@ -506,7 +506,7 @@ export function TranslatingBuds({ label }: { label: string }) {
  */
 export function LiveBindi({ live, showLabel = false }: { live: boolean | null; showLabel?: boolean }) {
   const label = live === true
-    ? "Live — Sarvam APIs connected"
+    ? "Live — connected"
     : live === false
       ? "Sample replies — no live APIs"
       : "Checking connection…";
@@ -521,7 +521,7 @@ export function LiveBindi({ live, showLabel = false }: { live: boolean | null; s
   );
   if (!showLabel) return dot;
   return (
-    <span className="inline-flex min-h-[48px] items-center gap-1.5 rounded-full border border-line/70 bg-white/80 px-3 text-[14px] font-extrabold text-muted" title={label}>
+    <span className="inline-flex min-h-[48px] shrink-0 items-center gap-1.5 rounded-full border border-line/70 bg-white/80 px-2.5 sm:px-3 text-[14px] font-extrabold text-muted" title={label}>
       {dot}{live === true ? "Live" : live === false ? "Demo" : "Checking…"}
     </span>
   );
@@ -534,7 +534,7 @@ export function LiveBindi({ live, showLabel = false }: { live: boolean | null; s
 export function SwitchViewButton({ onClick, label, text }: { onClick: () => void; label: string; text?: string }) {
   return (
     <button type="button" onClick={onClick} aria-label={label} title={label}
-      className="inline-flex min-h-[56px] shrink-0 items-center gap-1.5 rounded-full border border-line/70 bg-white/80 px-4 text-[15px] font-extrabold text-muted transition hover:text-maroon active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-maroon/50">
+      className="inline-flex min-h-[56px] min-w-0 shrink items-center gap-1.5 whitespace-nowrap rounded-full border border-line/70 bg-white/80 px-3 sm:px-4 text-[14px] sm:text-[15px] font-extrabold text-muted transition hover:text-maroon active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-maroon/50">
       <ArrowsCounterClockwise size={18} weight="bold" aria-hidden />
       {text ?? "Switch view"}
     </button>

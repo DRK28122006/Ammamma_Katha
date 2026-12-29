@@ -143,38 +143,44 @@ export function DailyPrompt({
   const [expanded, setExpanded] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => { if (!date) setPrompt(dailyPromptFor()); }, [date]);
+  // A new audience starts from the compact bar, never a stale expansion.
+  useEffect(() => { setExpanded(false); }, [audience]);
+  const dismissKey = `ak-daily-dismissed-${(date ?? new Date()).toDateString()}`;
   useEffect(() => {
     try {
-      const key = `ak-daily-dismissed-${new Date().toDateString()}`;
-      if (localStorage.getItem(key)) setDismissed(true);
+      if (localStorage.getItem(dismissKey)) setDismissed(true);
     } catch { /* noop */ }
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dismissKey]);
   if (!prompt || dismissed) return null;
   const dismiss = () => {
     setDismissed(true);
-    try { localStorage.setItem(`ak-daily-dismissed-${new Date().toDateString()}`, "1"); } catch { /* noop */ }
+    try { localStorage.setItem(dismissKey, "1"); } catch { /* noop */ }
   };
+  const answerVoice = () => { setExpanded(false); onAnswerVoice(prompt); };
   // Compact = one slim bar in chat, never a big card pushing the
   // conversation down. Tap to expand, X hides it for today.
   if (compact && !expanded) {
     return (
       <section aria-label="Today's question for Ammamma"
-        className={`flex items-center gap-1.5 bg-white rounded-[16px] border border-line/70 shadow-sm pl-3 pr-1.5 py-1.5 ${className}`}>
+        className={`flex items-center gap-1.5 bg-white rounded-[16px] border border-line/70 shadow-sm pl-3 pr-1 py-1 ${className}`}>
         <Sun size={18} weight="bold" className="shrink-0 text-golddeep" aria-hidden />
         <button type="button" onClick={() => setExpanded(true)} aria-expanded={false}
           aria-label={`Today's question: ${prompt.english} Tap to read it in full.`}
           className="min-w-0 flex-1 min-h-[56px] text-left active:opacity-70">
-          <span lang={audience === "ammamma" ? "te" : "en"} className={`block font-extrabold text-golddeep ${audience === "ammamma" ? "text-[13px] leading-[1.8] pb-0.5" : "text-[13px] uppercase tracking-wide leading-[1.25]"}`}>{audience === "ammamma" ? "ఈరోజు ప్రశ్న" : "Today's question for Ammamma"}</span>
-          <span lang={audience === "ammamma" ? "te" : "en"} className={`block font-extrabold leading-[1.45] text-maroon ${audience === "ammamma" ? "text-[18px]" : "text-[15px]"}`}>
+          <span lang={audience === "ammamma" ? "te" : "en"} className={`block line-clamp-2 font-extrabold text-maroon ${audience === "ammamma" ? "text-[16px] leading-[1.45]" : "text-[15px] leading-[1.4]"}`}>
             {audience === "ammamma" ? prompt.telugu : prompt.english}
           </span>
         </button>
-        <button type="button" onClick={() => onAnswerVoice(prompt)} aria-label="Ask Ammamma today's question by voice"
-          className="flex min-h-[56px] shrink-0 items-center gap-1 rounded-full bg-maroon px-4 text-[15px] font-extrabold text-white active:scale-95">
-          <Microphone size={18} weight="fill" aria-hidden /> {audience === "ammamma" ? "చెప్పండి" : "Ask"}
+        <button type="button" onClick={answerVoice}
+          aria-label={audience === "ammamma"
+            ? "చెప్పండి · Tell your story in your voice"
+            : "Ask Ammamma today's question: tap, then speak into the mic below"}
+          className="flex min-h-[56px] shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-maroon px-3 sm:px-4 text-[14px] sm:text-[15px] font-extrabold text-white active:scale-95">
+          <Microphone size={18} weight="fill" aria-hidden /> {audience === "ammamma" ? "చెప్పండి" : "Ask her"}
         </button>
         <button type="button" onClick={dismiss} aria-label="Hide today's question for today"
-          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-muted active:scale-90">
+          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full text-muted active:scale-90">
           <X size={16} weight="bold" aria-hidden />
         </button>
       </section>
@@ -188,7 +194,7 @@ export function DailyPrompt({
     >
       <p className="flex items-center gap-1.5 text-[13px] font-extrabold text-golddeep leading-[1.42]">
         <Sun size={17} weight="bold" aria-hidden />
-        {elder ? "ఈరోజు ప్రశ్న · Today's question" : "Today's question for Ammamma"}
+        {elder ? "ఈరోజు ప్రశ్న" : "Today's question"}
         {compact ? (
           <span className="ml-auto inline-flex">
             <button type="button" onClick={() => setExpanded(false)} aria-label="Collapse today's question" className="flex h-12 w-12 items-center justify-center rounded-full text-muted active:scale-90"><CaretDown size={17} weight="bold" className="rotate-180" aria-hidden /></button>
@@ -198,10 +204,9 @@ export function DailyPrompt({
       </p>
       {elder ? (
         <>
-          <p lang="te" className="text-[24px] font-extrabold text-maroon leading-[1.42] mt-1.5">
+          <p lang="te" className="text-[24px] font-extrabold text-maroon leading-[1.5] mt-2">
             {prompt.telugu}
           </p>
-          <p className="text-[15px] font-medium text-muted leading-[1.42]">{prompt.english}</p>
         </>
       ) : (
         <>
@@ -211,18 +216,19 @@ export function DailyPrompt({
           <p lang="te" className={`${compact ? "text-[14px]" : "text-[17px]"} font-semibold text-ink leading-[1.4]`}>{prompt.telugu}</p>
         </>
       )}
+      {compact && (<p className="text-[13px] font-medium text-muted leading-[1.42] mt-1">
+        {elder ? "కింద మైక్‌లో మాట్లాడండి." : "Then speak into the mic below."}
+      </p>)}
       {!compact && (<p className="text-[14px] font-medium text-muted leading-[1.42] mt-1.5">
-        {elder
-          ? "మీ గొంతుతో చెప్పండి. అది మీ కథ అవుతుంది. · Answer in your own voice. It becomes your story."
-          : "Ask her by voice note. Her answer becomes a lesson, then a chapter of her story."}
+        {elder ? "మీ గొంతుతో చెప్పండి." : "Ask by voice note."}
       </p>)}
       <div className={`flex gap-2 ${compact ? "mt-2" : "mt-3"}`}>
         <button
-          onClick={() => onAnswerVoice(prompt)}
+          onClick={answerVoice}
           className={`flex-1 bg-maroon text-white font-bold leading-[1.28] rounded-[18px] px-4 flex items-center justify-center gap-2 ${compact ? "text-[15px] py-2 min-h-[56px]" : "text-[17px] py-3 min-h-[56px]"}`}
         >
           <Microphone size={22} weight="fill" aria-hidden />
-          {elder ? "గొంతుతో చెప్పండి · Answer by voice" : "Answer by voice"}
+          {elder ? "గొంతుతో చెప్పండి" : "Ask by voice"}
         </button>
         {onAnswerText && (
           <button
