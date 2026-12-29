@@ -45,13 +45,26 @@ export interface Message {
   createdAt: number;
   status: "sending" | "sent" | "heard" | "failed";
   thread: string;
+  /** Which relative's chat this belongs to (see Conversation). Absent on
+   *  pre-relatives data and on sync payloads from older phones = the
+   *  default Ammamma conversation; always read via conversationIdOf(). */
+  conversationId?: string;
   audioId?: string;
   appVoiceAudioId?: string;
   lesson?: LessonData;
   lessonDone?: boolean;
+  /** Per-field edit times (ms). Sync merges pin/reaction/seen/lesson
+   *  field-by-field on these, so a pin on one phone and a reaction on
+   *  the other both survive instead of whole-item LWW dropping one.
+   *  Absent on pre-field-merge data: sync falls back to updatedAt.
+   *  A cleared reaction is `reactionAt` set with `reaction` absent. */
+  lessonDoneAt?: number;
   reacted?: boolean;
   reaction?: string;
+  reactionAt?: number;
   pinned?: boolean;
+  pinnedAt?: number;
+  seenAt?: number;
   quotedId?: string;
   quotedText?: string;
   seen?: boolean;
@@ -83,8 +96,14 @@ export interface Chapter {
   title: string;
   titleTelugu: string;
   thread: string;
+  /** Relative whose voice notes grew this chapter; absent = default. */
+  conversationId?: string;
   msgIds: string[];
   status: "draft" | "pending" | "approved" | "private";
+  /** When `status` last changed (ms), for field-level sync merge: an
+   *  approval on one phone must not be undone by a msgIds edit on the
+   *  other, and vice versa. */
+  statusAt?: number;
   createdAt: number;
   /** True only for the one built-in sample story. Never set on user data. */
   isSample?: boolean;
@@ -92,6 +111,66 @@ export interface Chapter {
   updatedAt?: number;
   /** @deprecated pre-v3 name for isSample; kept so old stored JSON parses. */
   seeded?: boolean;
+}
+
+/** One relative the grandchild talks to. The elder side stays a single
+ *  direct chat (the default conversation); extra relatives exist only in
+ *  the grandchild's chat list. Each relative needs their OWN family code
+ *  on their own phone — pairCodeNote says so in the UI, honestly: sync
+ *  currently links one pair of phones, so a new relative's thread is
+ *  separate on this phone until their phone is the linked one. */
+export interface Conversation {
+  id: string;
+  name: string;
+  relation: string;
+  createdAt: number;
+  updatedAt?: number;
+  /** Shown in the chat list so nobody expects one code to cover everyone. */
+  pairCodeNote?: string;
+}
+
+export const DEFAULT_CONVERSATION_ID = "ammamma";
+export const PAIR_CODE_NOTE =
+  "Needs their own family code on their phone — one code links one pair of phones, so this thread stays on this phone until their phone is linked.";
+
+export function defaultConversation(): Conversation {
+  return {
+    id: DEFAULT_CONVERSATION_ID, name: "Ammamma", relation: "Grandmother",
+    createdAt: 0, pairCodeNote: PAIR_CODE_NOTE,
+  };
+}
+
+/** The conversation a message/chapter belongs to (legacy = default). */
+export function conversationIdOf(item: { conversationId?: string }): string {
+  return item.conversationId || DEFAULT_CONVERSATION_ID;
+}
+
+/** Dedupe/sanitize a stored conversation list; default always present,
+ *  always first, so the elder's one chat can never disappear. */
+export function ensureConversations(raw: unknown): Conversation[] {
+  const out: Conversation[] = [defaultConversation()];
+  if (Array.isArray(raw)) {
+    for (const c of raw as Partial<Conversation>[]) {
+      if (!c || typeof c.id !== "string" || !c.id || c.id === DEFAULT_CONVERSATION_ID) {
+        // Keep a renamed default if one was stored.
+        if (c?.id === DEFAULT_CONVERSATION_ID) {
+          if (typeof c.name === "string" && c.name.trim()) out[0].name = c.name.trim().slice(0, 60);
+          if (typeof c.relation === "string" && c.relation.trim()) out[0].relation = c.relation.trim().slice(0, 60);
+        }
+        continue;
+      }
+      if (out.some((x) => x.id === c.id)) continue;
+      out.push({
+        id: c.id,
+        name: (typeof c.name === "string" && c.name.trim() ? c.name.trim() : "Relative").slice(0, 60),
+        relation: (typeof c.relation === "string" && c.relation.trim() ? c.relation.trim() : "Relative").slice(0, 60),
+        createdAt: Number.isFinite(c.createdAt) ? Number(c.createdAt) : 0,
+        updatedAt: Number.isFinite(c.updatedAt) ? Number(c.updatedAt) : undefined,
+        pairCodeNote: typeof c.pairCodeNote === "string" && c.pairCodeNote ? c.pairCodeNote : PAIR_CODE_NOTE,
+      });
+    }
+  }
+  return out;
 }
 
 export const WORDS: LessonWord[] = [
@@ -199,7 +278,7 @@ function sampleMsg(
   const label = ({ 0: "10:24 AM", 2: "10:26 AM", 5: "10:29 AM", 9: "10:33 AM" } as Record<number, string>)[mins] ?? "10:24 AM";
   return {
     kind: "voice", durationSec: 10, status: "heard", createdAt: at, updatedAt: at,
-    time: label, thread: SAMPLE_THREAD,
+    time: label, thread: SAMPLE_THREAD, conversationId: DEFAULT_CONVERSATION_ID,
     seen: true, demo: true, isSample: true, ...p,
   };
 }
@@ -239,7 +318,7 @@ export const SAMPLE_MESSAGES: Message[] = [
 export const SAMPLE_CHAPTERS: Chapter[] = [
   {
     id: SAMPLE_CHAPTER_ID, title: "Childhood Home", titleTelugu: "చిన్నప్పటి ఇల్లు",
-    thread: SAMPLE_THREAD,
+    thread: SAMPLE_THREAD, conversationId: DEFAULT_CONVERSATION_ID,
     msgIds: SAMPLE_MESSAGES.map((m) => m.id),
     status: "private", createdAt: T0, updatedAt: T0, isSample: true,
   },
@@ -264,6 +343,10 @@ export interface SavedState {
   sharing: boolean;
   role: Role;
   demo: boolean;
+  /** Relatives in the grandchild's chat list (default Ammamma first). */
+  conversations: Conversation[];
+  /** Which relative's thread the grandchild last had open. */
+  activeConversationId: string;
 }
 
 export function dayKey(d: Date): string {
@@ -289,6 +372,8 @@ export function seedState(role: Role): SavedState {
     sharing: false,
     role,
     demo: true,
+    conversations: [defaultConversation()],
+    activeConversationId: DEFAULT_CONVERSATION_ID,
   };
 }
 
@@ -339,11 +424,93 @@ interface LegacyState {
   sharing?: boolean;
   role?: Role;
   demo?: boolean;
+  conversations?: Conversation[];
+  activeConversationId?: string;
 }
 
 const isSampleMsg = (m: Message) => m.isSample === true || LEGACY_SEED_MSG_IDS.has(m.id);
 const isSampleChapter = (c: Chapter) =>
   c.isSample === true || c.seeded === true || LEGACY_SEED_CHAPTER_IDS.has(c.id);
+
+/**
+ * Duplicate-id safety for stored data: the same id twice (double save,
+ * double sync apply, crafted storage) collapses to ONE item — the newer
+ * edit wins, ties break deterministically on content so every load of
+ * the same bytes yields the same winner. Without this, one message can
+ * render in two relatives' threads or a pin can resurrect from the
+ * stale copy.
+ */
+export function dedupeById<T extends { id: string; updatedAt?: number; createdAt?: number }>(
+  items: T[],
+): T[] {
+  const byId = new Map<string, T>();
+  for (const item of items) {
+    const existing = byId.get(item.id);
+    if (!existing) { byId.set(item.id, item); continue; }
+    const stamp = (x: T) => x.updatedAt ?? x.createdAt ?? 0;
+    if (
+      stamp(item) > stamp(existing) ||
+      (stamp(item) === stamp(existing) && JSON.stringify(item) > JSON.stringify(existing))
+    ) {
+      byId.set(item.id, item);
+    }
+  }
+  return [...byId.values()];
+}
+
+/**
+ * Cross-relative isolation for stored messages: unknown conversations
+ * fold into the default Ammamma thread (never into a named relative),
+ * duplicates collapse, and a quote pointing at another relative's
+ * message (or at nothing) is stripped — quoted text must never carry
+ * one relative's words into another's thread.
+ */
+function sanitizeMessages(raw: Message[], convOf: (id?: string) => string): Message[] {
+  const messages = dedupeById(
+    raw
+      .filter((m) => m && typeof m.id === "string" && m.id)
+      .map((m) => ({ ...m, conversationId: convOf(m.conversationId) })),
+  );
+  const byId = new Map(messages.map((m) => [m.id, m]));
+  return messages.map((m) => {
+    if (!m.quotedId) return m;
+    const target = byId.get(m.quotedId);
+    if (target && conversationIdOf(target) === conversationIdOf(m)) return m;
+    const { quotedId: _q, quotedText: _t, ...rest } = m;
+    return rest;
+  });
+}
+
+/** Chapters keep only msgIds that exist in the SAME conversation. */
+function sanitizeChapters(
+  raw: Chapter[],
+  convOf: (id?: string) => string,
+  messages: Message[],
+): Chapter[] {
+  const convByMsgId = new Map(messages.map((m) => [m.id, conversationIdOf(m)]));
+  return dedupeById(
+    raw
+      .filter((c) => c && typeof c.id === "string" && c.id)
+      .map((c) => {
+        const conversationId = convOf(c.conversationId);
+        return {
+          ...c,
+          conversationId,
+          msgIds: [...new Set(Array.isArray(c.msgIds) ? c.msgIds : [])].filter(
+            (id) => convByMsgId.get(id) === conversationId,
+          ),
+        };
+      }),
+  );
+}
+
+/** Words keep a sourceMsgId only when that message actually exists. */
+function sanitizeWords(raw: WordEntry[], messages: Message[]): WordEntry[] {
+  const ids = new Set(messages.map((m) => m.id));
+  return dedupeById(raw.filter((w) => w && typeof w.id === "string" && w.id)).map((w) =>
+    w.sourceMsgId && !ids.has(w.sourceMsgId) ? { ...w, sourceMsgId: undefined } : w,
+  );
+}
 
 /**
  * v2 -> v3 migration: clear the old seeded mock, keep real user data.
@@ -361,16 +528,23 @@ const isSampleChapter = (c: Chapter) =>
  *   (non-sample) chapter is actually approved.
  */
 export function migrateLegacyState(old: LegacyState): SavedState {
-  const realMessages = (Array.isArray(old.messages) ? old.messages : []).filter(
-    (m) => m && typeof m.id === "string" && !isSampleMsg(m),
+  const conversations = ensureConversations(old.conversations);
+  const knownConv = new Set(conversations.map((c) => c.id));
+  const convOf = (id?: string) => (id && knownConv.has(id) ? id : DEFAULT_CONVERSATION_ID);
+  const realMessages = sanitizeMessages(
+    (Array.isArray(old.messages) ? old.messages : []).filter(
+      (m) => m && typeof m.id === "string" && !isSampleMsg(m),
+    ),
+    convOf,
   );
-  const realChapters = (Array.isArray(old.chapters) ? old.chapters : [])
-    .filter((c) => c && typeof c.id === "string" && !isSampleChapter(c))
-    .map((c) => ({ ...c, msgIds: (c.msgIds ?? []).filter((id) => !LEGACY_SEED_MSG_IDS.has(id)) }))
-    .filter((c) => c.msgIds.length > 0);
-  const words = (Array.isArray(old.words) ? old.words : []).filter(
-    (w) => w && typeof w.id === "string",
-  );
+  const realChapters = sanitizeChapters(
+    (Array.isArray(old.chapters) ? old.chapters : []).filter(
+      (c) => c && typeof c.id === "string" && !isSampleChapter(c),
+    ),
+    convOf,
+    realMessages,
+  ).filter((c) => c.msgIds.length > 0);
+  const words = sanitizeWords(Array.isArray(old.words) ? old.words : [], realMessages);
   const learnDays = [...new Set(
     words.filter((w) => Number.isFinite(w.learnedAt)).map((w) => dayKey(new Date(w.learnedAt))),
   )].sort();
@@ -386,6 +560,8 @@ export function migrateLegacyState(old: LegacyState): SavedState {
     sharing: old.sharing === true && realChapters.some((c) => c.status === "approved"),
     role: old.role === "ammamma" ? "ammamma" : "grandchild",
     demo: old.demo !== false,
+    conversations,
+    activeConversationId: convOf(old.activeConversationId),
   };
 }
 
@@ -396,11 +572,17 @@ function sanitizeV3(raw: unknown): SavedState | null {
   if (s.v !== 3 || !Array.isArray(s.messages) || !Array.isArray(s.chapters)) return null;
   const num = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? n : 0);
   const strs = (a: unknown) => (Array.isArray(a) ? a.filter((x): x is string => typeof x === "string") : []);
+  // Pre-relatives v3 saves have no conversations: they migrate in place to
+  // the single default Ammamma chat, every message stamped into it.
+  const conversations = ensureConversations(s.conversations);
+  const knownConv = new Set(conversations.map((c) => c.id));
+  const convOf = (id?: string) => (id && knownConv.has(id) ? id : DEFAULT_CONVERSATION_ID);
+  const messages = sanitizeMessages(s.messages, convOf);
   return {
     v: 3,
-    messages: s.messages.filter((m) => m && typeof m.id === "string"),
-    chapters: s.chapters.filter((c) => c && typeof c.id === "string"),
-    words: Array.isArray(s.words) ? s.words.filter((w) => w && typeof w.id === "string") : [],
+    messages,
+    chapters: sanitizeChapters(s.chapters, convOf, messages),
+    words: sanitizeWords(Array.isArray(s.words) ? s.words : [], messages),
     xp: num(s.xp),
     learnDays: strs(s.learnDays),
     freeze: num(s.freeze),
@@ -408,6 +590,8 @@ function sanitizeV3(raw: unknown): SavedState | null {
     sharing: s.sharing === true,
     role: s.role === "ammamma" ? "ammamma" : "grandchild",
     demo: s.demo !== false,
+    conversations,
+    activeConversationId: convOf(s.activeConversationId),
   };
 }
 
@@ -442,4 +626,59 @@ export function clearState() {
     localStorage.removeItem(KEY);
     LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
   } catch { /* noop */ }
+}
+
+/** Every storage key this app owns starts with one of these prefixes:
+ *  chat state, sync meta, AI Ammamma history (ammamma-katha*), and role
+ *  memory, walkthrough seen-flag, lesson progress/XP ledger, letters,
+ *  daily-prompt dismissal, louder setting (ak-*). */
+const APP_KEY_PREFIXES = ["ammamma-katha", "ak-"];
+const isAppKey = (key: string) => APP_KEY_PREFIXES.some((p) => key.startsWith(p));
+
+function sweepStorage(storage: Storage, preserve: Set<string>) {
+  const doomed: string[] = [];
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    if (key && isAppKey(key) && !preserve.has(key)) doomed.push(key);
+  }
+  doomed.forEach((k) => storage.removeItem(k));
+}
+
+/**
+ * Delete/reset completeness, local half: EVERY app store, not just chat
+ * state — localStorage + sessionStorage (role, walkthrough, lesson,
+ * letters, AI history, sync meta…), Cache Storage, and the audio
+ * IndexedDB database itself. Callers must first tombstone synced data
+ * (lib/sync.ts deleteSyncedData) and stop the save-on-change effect, or
+ * the next state save would recreate the chat key. `preserveLocalKeys`
+ * exists for exactly one case: sync tombstones that could not be
+ * delivered yet (offline) keep their queue so the deletion still
+ * reaches the other phone — everything else still goes.
+ */
+export async function clearAllLocalData(
+  opts: { preserveLocalKeys?: string[] } = {},
+): Promise<void> {
+  const preserve = new Set(opts.preserveLocalKeys ?? []);
+  try { sweepStorage(localStorage, preserve); } catch { /* unavailable */ }
+  try { sweepStorage(sessionStorage, new Set()); } catch { /* unavailable */ }
+  try {
+    if (typeof caches !== "undefined") {
+      const names = await caches.keys();
+      await Promise.all(names.map((n) => caches.delete(n).catch(() => false)));
+    }
+  } catch { /* no Cache Storage: nothing cached to clear */ }
+  try {
+    if (typeof indexedDB !== "undefined") {
+      await new Promise<void>((resolve) => {
+        const req = indexedDB.deleteDatabase("ammamma-katha-audio");
+        const done = () => resolve();
+        req.onsuccess = done;
+        req.onerror = done;
+        // Blocked by a still-open connection: deletion completes when it
+        // closes; the store was already emptied by clearAudio() first.
+        req.onblocked = done;
+        setTimeout(done, 1500);
+      });
+    }
+  } catch { /* unavailable */ }
 }

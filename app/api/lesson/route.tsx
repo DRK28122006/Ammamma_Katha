@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sarvamFetch, sarvamKey, upstreamErrorBody } from "../../../lib/server-sarvam";
+import { sarvamFetch, sarvamKey, upstreamErrorBody, INPUT_CAPS, rateLimitGate, readJsonBody } from "../../../lib/server-sarvam";
 import { demoLessonFor } from "../../../lib/persistence";
 
 export const dynamic = "force-dynamic";
@@ -9,8 +9,8 @@ export const dynamic = "force-dynamic";
 // validated server-side; any failure falls back to a vocab-matched demo lesson
 // (except 402, which is surfaced so the client can show the credits banner).
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => ({}));
-  const sentence: string = body.sentence ?? "";
+  const { body, tooLarge } = await readJsonBody(request);
+  const sentence: string = (typeof body.sentence === "string" ? body.sentence : "").slice(0, INPUT_CAPS.lessonChars);
   const learner: "ammamma" | "grandchild" = body.learner === "ammamma" ? "ammamma" : "grandchild";
   const apiKey = sarvamKey();
 
@@ -19,7 +19,16 @@ export async function POST(request: Request) {
     return { demo: true, word: l.word, transliteration: l.transliteration, meaning: l.meaning, options: l.options };
   };
 
+  if (tooLarge) return NextResponse.json({ ...fallback(), error: "Sentence too large" }, { status: 413 });
   if (!apiKey || !sentence.trim()) return NextResponse.json(fallback());
+  const gate = rateLimitGate(request, "lesson");
+  if (gate && !gate.allowed) {
+    // Labelled demo lesson instead of an error, same as upstream failure.
+    return NextResponse.json(
+      { ...fallback(), rateLimited: true, retryAfterSec: gate.retryAfterSec },
+      { headers: { "Retry-After": String(gate.retryAfterSec) } },
+    );
+  }
 
   const learnLang = learner === "grandchild" ? "Telugu" : "English";
   const meaningLang = learner === "grandchild" ? "English" : "Telugu (native script)";

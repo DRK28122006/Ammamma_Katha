@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sarvamFetch, sarvamKey, upstreamErrorBody } from "../../../lib/server-sarvam";
+import { sarvamFetch, sarvamKey, upstreamErrorBody, INPUT_CAPS, rateLimitGate, readJsonBody } from "../../../lib/server-sarvam";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +27,9 @@ interface BotReply {
   english: string;
   word: BotWord;
   demo?: boolean;
+  /** Why a demo fallback was served, when demo is true. Extra field; older
+   *  clients ignore it and label the bubble from `demo` alone. */
+  fallbackReason?: "no-key" | "credits" | "upstream" | "invalid-reply";
 }
 
 const FALLBACKS: BotReply[] = [
@@ -60,10 +63,35 @@ const FALLBACKS: BotReply[] = [
   },
 ];
 
-function fallbackFor(message: string, historyLen: number): BotReply {
-  let hash = historyLen;
+function fallbackFor(
+  message: string,
+  history: { role: "user" | "assistant"; content: string }[],
+  reason: NonNullable<BotReply["fallbackReason"]>,
+): BotReply {
+  let hash = history.length;
   for (let i = 0; i < message.length; i++) hash = (hash * 31 + message.charCodeAt(i)) >>> 0;
-  return { ...FALLBACKS[hash % FALLBACKS.length], demo: true };
+  let pick = FALLBACKS[hash % FALLBACKS.length];
+  // Never serve the same canned reply twice in a row when the previous
+  // assistant turn already was that fallback (its English is in history).
+  const lastAssistant = [...history].reverse().find((h) => h.role === "assistant")?.content;
+  if (lastAssistant && pick.english === lastAssistant) {
+    pick = FALLBACKS[(hash + 1) % FALLBACKS.length];
+  }
+  return { ...pick, word: { ...pick.word, options: [...pick.word.options] }, demo: true, fallbackReason: reason };
+}
+
+/** Deterministic shuffle so the correct quiz option is not always first
+ *  (the prompt lists it first); seeded by the word so retries are stable. */
+function shuffleOptions(options: string[], seedText: string): string[] {
+  let seed = 0;
+  for (let i = 0; i < seedText.length; i++) seed = (seed * 31 + seedText.charCodeAt(i)) >>> 0;
+  const out = [...options];
+  for (let i = out.length - 1; i > 0; i--) {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    const j = seed % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
 }
 
 const TELUGU_RE = /[ఀ-౿]/;
@@ -83,16 +111,20 @@ function validate(raw: unknown): BotReply | null {
     : [];
   if (!telugu || !TELUGU_RE.test(telugu) || !english) return null;
   if (!wordTelugu || !TELUGU_RE.test(wordTelugu) || !wordEnglish) return null;
-  // Exactly 3 distinct options, one of them the correct meaning.
-  options = [...new Set(options)];
+  // Exactly 3 distinct options (case-insensitively), one of them the correct
+  // meaning, spelled exactly as word.english so the quiz/lesson match.
+  options = [...new Map(options.map((o) => [o.toLowerCase(), o] as const)).values()];
   if (options.length !== 3) return null;
-  if (!options.some((o) => o.toLowerCase() === wordEnglish.toLowerCase())) {
-    options[2] = wordEnglish;
-  }
+  const correctIdx = options.findIndex((o) => o.toLowerCase() === wordEnglish.toLowerCase());
+  if (correctIdx === -1) options[2] = wordEnglish;
+  else options[correctIdx] = wordEnglish;
   return {
     telugu,
     english,
-    word: { telugu: wordTelugu, transliteration, english: wordEnglish, options },
+    word: {
+      telugu: wordTelugu, transliteration, english: wordEnglish,
+      options: shuffleOptions(options, wordTelugu + wordEnglish),
+    },
   };
 }
 
@@ -120,46 +152,79 @@ const SYSTEM_PROMPT =
   "Options are short English meanings; exactly one is correct and equals word.english.";
 
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => ({}));
-  const message: string = typeof body.message === "string" ? body.message.slice(0, 1000) : "";
-  const history: { role: "user" | "assistant"; content: string }[] = Array.isArray(body.history)
+  const { body, tooLarge } = await readJsonBody(request);
+  if (tooLarge) {
+    return NextResponse.json({ error: "Message too large.", demo: true }, { status: 413 });
+  }
+  const message: string =
+    typeof body.message === "string" ? body.message.trim().slice(0, INPUT_CAPS.botMessageChars) : "";
+  let history: { role: "user" | "assistant"; content: string }[] = Array.isArray(body.history)
     ? body.history
         .filter(
           (h: unknown): h is { role: string; content: string } =>
             !!h && typeof h === "object" &&
             ((h as { role?: unknown }).role === "user" || (h as { role?: unknown }).role === "assistant") &&
-            typeof (h as { content?: unknown }).content === "string",
+            typeof (h as { content?: unknown }).content === "string" &&
+            (h as { content: string }).content.trim().length > 0,
         )
-        .slice(-8)
-        .map((h) => ({ role: h.role as "user" | "assistant", content: h.content.slice(0, 500) }))
+        .slice(-INPUT_CAPS.botHistoryTurns)
+        .map((h) => ({ role: h.role as "user" | "assistant", content: h.content.trim().slice(0, INPUT_CAPS.botHistoryChars) }))
     : [];
+  // A retry must not send the same user line twice (once in history, once as
+  // the message) — drop a trailing duplicate of the current message.
+  const last = history[history.length - 1];
+  if (last?.role === "user" && last.content === message) history = history.slice(0, -1);
+
+  if (!message) {
+    return NextResponse.json(
+      { error: "Say or type something first.", demo: true },
+      { status: 400 },
+    );
+  }
   const apiKey = sarvamKey();
-  const fallback = () => fallbackFor(message, history.length);
+  if (!apiKey) return NextResponse.json(fallbackFor(message, history, "no-key"));
+  const gate = rateLimitGate(request, "bot");
+  if (gate && !gate.allowed) {
+    // Labelled demo reply (HTTP 200): the client treats non-402 errors as
+    // a failed send, and the chat must never dead-end on our own guard.
+    return NextResponse.json(
+      { ...fallbackFor(message, history, "upstream"), rateLimited: true, retryAfterSec: gate.retryAfterSec },
+      { headers: { "Retry-After": String(gate.retryAfterSec) } },
+    );
+  }
 
-  if (!apiKey || !message.trim()) return NextResponse.json(fallback());
-
-  const res = await sarvamFetch("/v2/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model: "sarvam-105b-conversations",
-      max_tokens: 500,
-      n: 1,
-      temperature: 0.7,
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT },
-        ...history,
-        { role: "user", content: message },
-      ],
-    }),
-  }, apiKey);
+  let res: Response;
+  try {
+    res = await sarvamFetch("/v2/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "sarvam-105b-conversations",
+        max_tokens: 500,
+        n: 1,
+        temperature: 0.7,
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          ...history,
+          { role: "user", content: message },
+        ],
+      }),
+    }, apiKey);
+  } catch {
+    // Network-level upstream failure: labelled demo fallback, chat never
+    // dead-ends and the client never mistakes it for a live reply.
+    return NextResponse.json(fallbackFor(message, history, "upstream"));
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const errBody = upstreamErrorBody("AI Ammamma", res.status, data); // logs detail
     if (res.status === 402) {
-      return NextResponse.json({ ...errBody, ...fallback() }, { status: 402 });
+      return NextResponse.json(
+        { ...errBody, ...fallbackFor(message, history, "credits") },
+        { status: 402 },
+      );
     }
-    return NextResponse.json({ ...fallback(), status: res.status });
+    return NextResponse.json({ ...fallbackFor(message, history, "upstream"), status: res.status });
   }
   try {
     const raw = data.choices?.[0]?.message?.content ?? "";
@@ -168,6 +233,6 @@ export async function POST(request: Request) {
     if (!reply) throw new Error("bad bot reply shape");
     return NextResponse.json(reply);
   } catch {
-    return NextResponse.json(fallback());
+    return NextResponse.json(fallbackFor(message, history, "invalid-reply"));
   }
 }

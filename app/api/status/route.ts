@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import {
+  actionRateLimit,
   getSarvamGuardStatus,
+  readJsonBody,
   resetCreditsBreaker,
   resolveVoiceProfile,
   VOICE_PROFILES,
@@ -43,9 +45,29 @@ export async function GET() {
 // After topping up credits: POST /api/status {"resetCredits": true}
 // Re-enables live calls (if credits are still empty, the next call 402s and
 // the breaker re-opens immediately — 402 is never retried).
+// Reset is rate-limited per IP, and if SARVAM_CREDITS_RESET_TOKEN is set
+// in the deployment env the caller must also send it as the
+// x-credits-reset-token header — set it on the public deployment so a
+// stranger cannot re-open the breaker. Without it, reset stays open
+// (worst case one upstream 402 re-trips the breaker; paid routes are
+// rate-limited regardless).
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => ({}));
+  const { body } = await readJsonBody(request, 4096);
   if (body?.resetCredits === true) {
+    const limit = actionRateLimit(request, "reset-credits", 5);
+    if (!limit.allowed) {
+      return NextResponse.json(
+        { ...statusBody(), error: "Too many reset attempts", retryAfterSec: limit.retryAfterSec },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSec) } },
+      );
+    }
+    const token = process.env.SARVAM_CREDITS_RESET_TOKEN;
+    if (token && request.headers.get("x-credits-reset-token") !== token) {
+      return NextResponse.json(
+        { ...statusBody(), error: "Reset token required (x-credits-reset-token header)" },
+        { status: 403 },
+      );
+    }
     const wasOpen = resetCreditsBreaker();
     return NextResponse.json({ ...statusBody(), breakerWasOpen: wasOpen });
   }

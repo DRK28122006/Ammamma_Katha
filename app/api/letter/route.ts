@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sarvamFetch, sarvamKey, upstreamErrorBody } from "../../../lib/server-sarvam";
+import { sarvamFetch, sarvamKey, upstreamErrorBody, rateLimitGate, readJsonBody } from "../../../lib/server-sarvam";
 import { letterByGlyph, letterById, type TeluguLetter } from "../../../components/learn/letters-data";
 
 export const dynamic = "force-dynamic";
@@ -40,7 +40,10 @@ const clean = (v: unknown, max: number): string =>
   typeof v === "string" ? v.trim().slice(0, max) : "";
 
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => ({}));
+  const { body, tooLarge } = await readJsonBody(request);
+  if (tooLarge) {
+    return NextResponse.json({ error: "Request too large" }, { status: 413 });
+  }
   const letter: TeluguLetter | undefined =
     (typeof body.id === "string" && letterById(body.id)) ||
     (typeof body.glyph === "string" && letterByGlyph(body.glyph.trim())) ||
@@ -56,6 +59,13 @@ export async function POST(request: Request) {
   const fallback = () => fallbackFor(letter);
   const apiKey = sarvamKey();
   if (!apiKey) return NextResponse.json(fallback());
+  const gate = rateLimitGate(request, "letter");
+  if (gate && !gate.allowed) {
+    return NextResponse.json(
+      { ...fallback(), rateLimited: true, retryAfterSec: gate.retryAfterSec },
+      { headers: { "Retry-After": String(gate.retryAfterSec) } },
+    );
+  }
 
   const res = await sarvamFetch("/v2/chat/completions", {
     method: "POST",

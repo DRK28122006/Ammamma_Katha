@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { sarvamFetch, sarvamKey, upstreamErrorBody, chunkText } from "../../../lib/server-sarvam";
+import { sarvamFetch, sarvamKey, upstreamErrorBody, chunkText, INPUT_CAPS, rateLimitGate, readJsonBody } from "../../../lib/server-sarvam";
 
 export const dynamic = "force-dynamic";
 
@@ -23,15 +23,26 @@ const DEMO: Record<string, string> = {
 
 // Mayura translate: POST https://api.sarvam.ai/translate
 // model=mayura:v1, mode=modern-colloquial, 1000 chars/request (chunked here).
+const LANGS = new Set(["te-IN", "en-IN"]);
+
 export async function POST(request: Request) {
-  const body = await request.json().catch(() => ({}));
-  const text: string = body.text ?? "";
-  const source: string = body.source ?? "te-IN";
-  const target: string = body.target ?? "en-IN";
+  const { body, tooLarge } = await readJsonBody(request);
+  if (tooLarge) {
+    return NextResponse.json({ error: "Text too large", demo: true }, { status: 413 });
+  }
+  // Hard char cap: at most 2 Mayura chunks per request, never an
+  // unbounded chunk loop of paid calls.
+  const rawText: string = typeof body.text === "string" ? body.text : "";
+  const text: string = rawText.slice(0, INPUT_CAPS.translateChars);
+  const truncated = rawText.length > text.length;
+  const source: string = LANGS.has(body.source) ? body.source : "te-IN";
+  const target: string = LANGS.has(body.target) ? body.target : "en-IN";
   const apiKey = sarvamKey();
 
   if (!text.trim()) return NextResponse.json({ translatedText: "" });
-  if (!apiKey) {
+  if (source === target) return NextResponse.json({ translatedText: text, ...(truncated ? { truncated } : {}) });
+  const gate = rateLimitGate(request, "translate");
+  if (!apiKey || (gate && !gate.allowed)) {
     let out = DEMO[text.trim()];
     if (!out) {
       // Offline demo fallback: a CLEAN full sentence in the target
@@ -51,7 +62,12 @@ export async function POST(request: Request) {
           : "This is a demo translation. The real translation arrives live.";
       }
     }
-    return NextResponse.json({ demo: true, translatedText: out });
+    return NextResponse.json({
+      demo: true,
+      translatedText: out,
+      ...(truncated ? { truncated } : {}),
+      ...(gate && !gate.allowed ? { rateLimited: true, retryAfterSec: gate.retryAfterSec } : {}),
+    });
   }
 
   const parts: string[] = [];
@@ -76,5 +92,5 @@ export async function POST(request: Request) {
     }
     parts.push(data.translated_text ?? chunk);
   }
-  return NextResponse.json({ translatedText: parts.join(" ") });
+  return NextResponse.json({ translatedText: parts.join(" "), ...(truncated ? { truncated } : {}) });
 }
